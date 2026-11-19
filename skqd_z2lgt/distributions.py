@@ -1,11 +1,47 @@
-"""Gaussian kernel density estimation for sharded one-dimensional data."""
+"""Functions for analyzing sharded one-dimensional data."""
 from functools import partial
 from typing import Optional
 import jax
 import jax.numpy as jnp
+from jax.sharding import PartitionSpec as P
 
 
-@partial(jax.jit, static_argnames=['num_point', 'scale', 'batch_size'])
+@jax.jit
+def histogram(
+    data: jax.Array,
+    bins: jax.Array,
+    mask: Optional[jax.Array] = None
+):
+    """Make a histogram of a 1D (possibly sharded) array.
+    
+    Args:
+        data: 1D array of shape (n,), with any sharding.
+        bins: Bin edges of shape (m + 1,).
+        batch_size: Number of bins processed at once. Must divide len(bins) - 1 evenly.
+
+    Returns:
+        Histogram data of shape (m,).
+    """
+    if not (sharding := jax.typeof(data).sharding).spec.partitions:
+        if mask is not None:
+            data = jnp.where(mask, data, jnp.inf)
+        return jnp.histogram(data, bins)[0]
+
+    @jax.shard_map(in_specs=(sharding.spec, P(), sharding.spec), out_specs=P())
+    def histogram_local(block, _bins, mask_block):
+        bin_indices = jnp.searchsorted(_bins, block, side='right')
+        if mask is not None:
+            bin_indices *= mask_block
+        hist_data = jnp.bincount(bin_indices, length=_bins.shape[0] + 1)
+        return jax.lax.psum(hist_data[1:-1], sharding.spec[0])
+
+    if mask is None:
+        # Passing data as a dummy argument
+        return histogram_local(data, bins, data)
+    return histogram_local(data, bins, mask)
+
+
+@jax.jit(static_argnames=['num_point', 'scale', 'batch_size'])
 def gaussian_kde(
     data: jax.Array,
     num_point: int,
@@ -13,7 +49,7 @@ def gaussian_kde(
     mask: Optional[jax.Array] = None,
     batch_size: int = 16
 ):
-    """Gaussian kernel density estimator of a 1D (possibly sharded) array.
+    """Return a Gaussian kernel density estimator of a 1D (possibly sharded) array.
 
     The estimator is evaluated at num_point points evenly spaced between min(data) and max(data),
     with the bandwidth determined by Scott's rule (same as scipy.stats.gaussian_kde):

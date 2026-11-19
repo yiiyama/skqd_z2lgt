@@ -1,20 +1,14 @@
-import sys
 import logging
-import math
-from collections import defaultdict
-from pathlib import Path
 import time
 import numpy as np
 import h5py
 import jax
-from jax.sharding import PartitionSpec, get_abstract_mesh
 import jax.numpy as jnp
 from rqutils.ground_locg import ground_locg
-sys.path.append(str(Path(__file__).parents[1] / 'lib'))
-from ising_hamiltonian import make_apply_h_from_coeffs
-from square_ising import make_primal_graph, get_hamiltonian_coeffs
-from distributed import qubit_sharding, save_multiprocess_array
-from kde import gaussian_kde
+from skqd_z2lgt.ising_hamiltonian import make_apply_h_from_coeffs
+from skqd_z2lgt.square_ising import make_primal_graph, get_hamiltonian_coeffs
+from skqd_z2lgt.distributed import qubit_sharding, save_multiprocess_array
+from skqd_z2lgt.distributions import histogram, gaussian_kde
 
 
 if __name__ == '__main__':
@@ -66,6 +60,7 @@ if __name__ == '__main__':
             out.create_dataset('eigvals', shape=mus.shape, dtype=np.float64)
             out.create_dataset('pkdes', shape=mus.shape + (nplaq + 1, NKDE), dtype=np.float64)
             out.create_dataset('kde_coords', shape=mus.shape + (nplaq + 1, NKDE), dtype=np.float64)
+            out.create_dataset('histograms', shape=mus.shape + (nplaq + 1, NKDE), dtype=np.float64)
             out.create_dataset('ptots', shape=mus.shape + (nplaq + 1,), dtype=np.float64)
             if options.save_eigvec:
                 out.create_dataset('eigvecs', shape=mus.shape + (2 ** nplaq,), dtype=np.float64)
@@ -76,6 +71,7 @@ if __name__ == '__main__':
         probs = jnp.square(eigvec)
         pkdes = jnp.empty((nplaq + 1, NKDE))
         kde_coords = jnp.empty_like(pkdes)
+        histograms = jnp.empty_like(pkdes)
         ptots = jnp.empty(nplaq + 1)
 
         for sidx, pidx in [(0, 0), (nplaq, 2 ** nplaq - 1)]:
@@ -85,36 +81,46 @@ if __name__ == '__main__':
 
         for weight in range(1, nplaq):
             mask = weights == weight
-            coords, kde = gaussian_kde(probs, 100, scale='geom', mask=mask, batch_size=2)
+            coords, kde = gaussian_kde(probs, NKDE, scale='geom', mask=mask, batch_size=2)
+            half_bin_width = jnp.sqrt(coords[1] / coords[0])
+            bin_edge_min = coords[0] / half_bin_width
+            bin_edge_max = coords[-1] * half_bin_width
+            bins = jnp.geomspace(bin_edge_min, bin_edge_max, NKDE + 1)
+            hist = histogram(probs, bins, mask=mask)
             pkdes = pkdes.at[weight].set(kde)
             kde_coords = kde_coords.at[weight].set(coords)
+            histograms = histograms.at[weight].set(hist)
             ptots = ptots.at[weight].set(jnp.sum(probs * mask))
 
-        result = (eigval, pkdes, kde_coords, ptots)
+        result = (eigval, pkdes, kde_coords, histograms, ptots)
         if options.save_eigvec:
             result += (eigvec,)
         return result
 
-    local_device = list(sharding.addressable_devices)[0]
-    indices = sharding.addressable_devices_indices_map((2 ** nplaq,))[local_device][0]
-    local_weights = np.bitwise_count(
-        np.arange(indices.start, indices.stop, dtype=np.int64)
-    ).astype(np.uint8)
-    weights = jax.make_array_from_process_local_data(sharding, local_weights)
+    if sharding:
+        local_device = list(sharding.addressable_devices)[0]
+        indices = sharding.addressable_devices_indices_map((2 ** nplaq,))[local_device][0]
+        local_weights = np.bitwise_count(
+            np.arange(indices.start, indices.stop, dtype=np.int64)
+        ).astype(np.uint8)
+        weights = jax.make_array_from_process_local_data(sharding, local_weights)
+    else:
+        weights = np.bitwise_count(np.arange(2 ** nplaq))
 
     for imu, mu in enumerate(mus):
         loginfo('Starting mu=%.2f', mu)
         start = time.time()
         result = get_ground_state(mu, weights)
-        eigval, pkdes, kde_coords, ptots = result[:4]
+        eigval, pkdes, kde_coords, histograms, ptots = result[:5]
         if options.save_eigvec:
-            eigvec = result[4]
+            eigvec = result[5]
         loginfo('Done in %.2f seconds. eigval=%.3f', time.time() - start, eigval)
         if jax.process_index() == 0:
             with h5py.File(options.out, 'a') as out:
                 out['eigvals'][imu] = eigval
                 out['pkdes'][imu] = pkdes
                 out['kde_coords'][imu] = kde_coords
+                out['histograms'][imu] = histograms
                 out['ptots'][imu] = ptots
 
         if options.save_eigvec:
