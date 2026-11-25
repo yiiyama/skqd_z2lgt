@@ -60,16 +60,16 @@ def make_step_circuits(
             circuit.x(link_qubits[link_ids[idx]])
     circuits.append(pm.run(circuit))
 
+    dt = Parameter('delta_t')
+
     # Trotter single
     circuit = circuit.copy_empty_like()
     circuit.compose(lattice.electric_evolution(0.5 * delta_t), inplace=True)
-    circuit.compose(lattice.magnetic_evolution(plaquette_energy, delta_t, basis_2q='cz'),
-                    inplace=True)
+    circuit.compose(lattice.magnetic_evolution(plaquette_energy, dt, basis_2q='cz'), inplace=True)
     circuit.compose(lattice.electric_evolution(0.5 * delta_t), inplace=True)
-    circuits.append(pm.run(circuit))
+    circuits.append(pm.run(circuit).assign_parameters({dt: delta_t}))
 
     # Identity single
-    dt = Parameter('delta_t')
     circuit = circuit.copy_empty_like()
     circuit.compose(lattice.electric_evolution(0.5 * delta_t), inplace=True)
     circuit.compose(lattice.magnetic_evolution(plaquette_energy, dt, basis_2q='cz'), inplace=True)
