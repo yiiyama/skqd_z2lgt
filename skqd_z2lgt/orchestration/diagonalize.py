@@ -78,20 +78,25 @@ def prepare_crbm_models(parameters: Parameters) -> ConditionalRBM:
     return crbm_models
 
 
+def new_local_generator(parameters, idt, step):
+    plaq_ref = load_reco(parameters, etype='ref', idt=idt, step=step)[1]
+    model = new_model(parameters, idt, step, num_h=1)
+    for pname in ['weights_vu', 'weights_hu', 'weights_hv', 'bias_h']:
+        params = getattr(model, pname)
+        params.set_value(jnp.zeros_like(params.get_value()))
+    mean_activation = np.mean(plaq_ref, axis=0)
+    model.bias_v.set_value(-jnp.log(1. / mean_activation - 1.))
+    model.therm_steps = 0
+    return model
+
+
 def prepare_local_generators(parameters: Parameters) -> ConditionalRBM:
     """Return stacked (as pytrees) RandomExcitation generators."""
-    ref_data = load_reco(parameters, etype='ref')
+    
     crbm_models = []
     for idt in range(len(parameters.circuit.dts)):
-        for istep, step in enumerate(parameters.circuit.sampled_steps):
-            model = new_model(parameters, idt, step, num_h=1)
-            for pname in ['weights_vu', 'weights_hu', 'weights_hv', 'bias_h']:
-                params = getattr(model, pname)
-                params.set_value(jnp.zeros_like(params.get_value()))
-            mean_activation = np.mean(ref_data[idt][istep][1], axis=0)
-            model.bias_v.set_value(-jnp.log(1. / mean_activation - 1.))
-            model.therm_steps = 0
-            crbm_models.append(model)
+        for step in parameters.circuit.sampled_steps:
+            crbm_models.append(new_local_generator(parameters, idt, step))
 
     crbm_models = jax.tree.map(lambda *xs: jnp.stack(xs), *crbm_models)
     return crbm_models
