@@ -83,11 +83,12 @@ def get_coverages_crbm(probs, syndrome, plaq, crbm_model, batch_size, num_gen, n
     return experiment(crbm_model)[1]
 
 
-def main(pkgpath, seed=1234, num_gen=None, num_exp=100):
+def main(pkgpath, seed=1234, num_gen=None, num_exp=100, tag=''):
     parameters = open_output(pkgpath)
     num_gen = num_gen or parameters.skqd.num_gen
 
-    out_path = Path(pkgpath) / 'recovery_coverage.h5'
+    suffix = '' if not tag else f'_{tag}'
+    out_path = Path(pkgpath) / f'recovery_coverage{suffix}.h5'
     num_step = len(parameters.circuit.sampled_steps)
     gen_batch_size = parameters.crbm.gen_batch_size
 
@@ -140,6 +141,7 @@ if __name__ == '__main__':
     parser.add_argument('pkgpath')
     parser.add_argument('--nexp', type=int)
     parser.add_argument('--ngen', type=int)
+    parser.add_argument('--tag')
     parser.add_argument('--gpu')
     options = parser.parse_args()
 
@@ -150,4 +152,4 @@ if __name__ == '__main__':
     logging.basicConfig(level=logging.INFO)
     logger = logging.getLogger()
 
-    main(options.pkgpath, num_gen=options.ngen, num_exp=options.nexp)
+    main(options.pkgpath, num_gen=options.ngen, num_exp=options.nexp, tag=options.tag)
