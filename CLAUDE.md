@@ -82,5 +82,5 @@ Key design points:
 - `pbs/`, `wisteria/`: PBS/PJM job scripts with hardcoded cluster paths.
 - `yaml/`: parameter files for specific runs and backends.
 - `notebooks/`, `paper_base/`: analysis and paper figures.
-- `skqd_z2lgt/not_used/`: dead code, so don't extend it. Untracked `*2.py` files (`sqd2.py`,
-  `recovery/train2.py`) are work in progress.
+- `skqd_z2lgt/not_used/`: dead code, so don't extend it. The untracked `sqd2.py` is work in
+  progress.
