@@ -3,3 +3,7 @@
 *ipynb_checkpoint*
 *~
 __pycache__
+
+notebooks/old
+tmp*.py
+tmp*.ipynb
