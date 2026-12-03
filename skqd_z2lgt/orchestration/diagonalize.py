@@ -204,6 +204,7 @@ def diagonalize_in_mode(
         carryover = None
 
     if skparams.max_iterations == 0:
+        loginfo('Running single SKQD instance')
         result = single_sqd(hamiltonian, generator_fn, generators, generator_args,
                             skparams.num_gen, pt_core, extension=extension, carryover=carryover,
                             return_states=True)
@@ -211,8 +212,9 @@ def diagonalize_in_mode(
         if proc_id == 0:
             save_skqd_eigvec(parameters, mode, eigval, subspace_dim, states_u,
                              hamiltonian.num_qubits, eigvec)
-        
-        return eigval
+
+        loginfo('Diagonalization completed. Energy %f, subspace dim %d', eigval, subspace_dim)
+        return float(eigval)
 
     def callback(iteration, result, history, gens):
         if proc_id == 0:
