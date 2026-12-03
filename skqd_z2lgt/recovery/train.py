@@ -1,13 +1,16 @@
 # pylint: disable=unused-argument
 """Routine for training the CRBM."""
-from collections.abc import Callable
+
 import logging
+from collections.abc import Callable
 from typing import Optional
-import numpy as np
+
 import jax
 import jax.numpy as jnp
-from flax import nnx
+import numpy as np
 import optax
+from flax import nnx
+
 from skqd_z2lgt.recovery.crbm import ConditionalRBM
 from skqd_z2lgt.recovery.loss import LossFn, cd_meanloss
 
@@ -70,9 +73,10 @@ def make_train_loop(
     best_cond: Callable,
     convergence_cond: Callable,
     n_epochs: int,
-    tr_shape: tuple[int, int, int]
+    tr_shape: tuple[int, int, int],
 ):
     """Compose the training loop from the single-epoch and conditions callables."""
+
     def loop_body(val):
         iepoch, best_model = val[:2]
         records, model, optimizer, metrics_train, metrics_test, data, data_test, rngs = val[2:]
@@ -96,24 +100,34 @@ def make_train_loop(
                 jax.debug.print('Found best model so far with test values {}', test_values)
             return model.copy()
 
-        best_model = jax.lax.cond(
-            best_cond(iepoch, records),
-            make_copy,
-            lambda: best_model
-        )
+        best_model = jax.lax.cond(best_cond(iepoch, records), make_copy, lambda: best_model)
 
         return (iepoch + 1, best_model) + val[2:]
 
     @nnx.jit
     def train_loop(model, optimizer, metrics_train, metrics_test, data, data_test, rngs):
-        records = {f'train_{name}': jnp.empty((n_epochs, tr_shape[0]))
-                    for name in ('loss',) + metrics_train._metric_names}
-        records |= {f'test_{name}': jnp.empty(n_epochs)
-                    for name in ('loss',) + metrics_test._metric_names}
+        records = {
+            f'train_{name}': jnp.empty((n_epochs, tr_shape[0]))
+            for name in ('loss',) + metrics_train._metric_names
+        }
+        records |= {
+            f'test_{name}': jnp.empty(n_epochs) for name in ('loss',) + metrics_test._metric_names
+        }
         return jax.lax.while_loop(
             lambda val: (val[0] < n_epochs) & ~convergence_cond(val[0], val[2]),
             loop_body,
-            (0, model, records, model, optimizer, metrics_train, metrics_test, data, data_test, rngs)
+            (
+                0,
+                model,
+                records,
+                model,
+                optimizer,
+                metrics_train,
+                metrics_test,
+                data,
+                data_test,
+                rngs,
+            ),
         )[:3]
 
     return train_loop
@@ -134,7 +148,7 @@ def train_crbm(
     convergence_cond: Optional[Callable[[int, dict[str, np.ndarray]], bool]] = None,
     train_eval_unit: int = 100,
     test_batch_size: int = 1000,
-    seed: int = 0
+    seed: int = 0,
 ) -> tuple[ConditionalRBM, dict[str, np.ndarray]]:
     """Train a CRBM."""
     loss_fn_train = loss_fn_train or cd_meanloss
@@ -157,18 +171,25 @@ def train_crbm(
         num_ebatches = 1
         train_eval_unit = size_train // batch_size
         ebatch_size = train_eval_unit * batch_size
-        LOG.warning('Number of training samples %d is smaller than the requested ebatch size. Using'
-                    ' num_ebatches=1, train_eval_unit=%d, ebatch_size=%d instead.',
-                    size_train, train_eval_unit, ebatch_size)
+        LOG.warning(
+            'Number of training samples %d is smaller than the requested ebatch size. Using'
+            ' num_ebatches=1, train_eval_unit=%d, ebatch_size=%d instead.',
+            size_train,
+            train_eval_unit,
+            ebatch_size,
+        )
     size_train = num_ebatches * ebatch_size
     train_shape = (num_ebatches, train_eval_unit, batch_size)
 
     size_test = size_full - size_train
     num_test_batches = size_test // test_batch_size
     if num_test_batches == 0:
-        LOG.warning('Number of test samples %d is smaller than the requested batch size. Using'
-                    ' num_test_batches=1, test_batch_size=%d instead.',
-                    size_test, test_batch_size)
+        LOG.warning(
+            'Number of test samples %d is smaller than the requested batch size. Using'
+            ' num_test_batches=1, test_batch_size=%d instead.',
+            size_test,
+            test_batch_size,
+        )
         num_test_batches = 1
         test_batch_size = size_test
     size_test = num_test_batches * test_batch_size
@@ -178,16 +199,21 @@ def train_crbm(
 
     LOG.info('Training data shape %s=%d, test data size %d', train_shape, size_train, size_test)
 
-    optimizer = nnx.Optimizer(model, optax_fn or optax.adamw(learning_rate=0.001, weight_decay=0.1),
-                              wrt=nnx.Param)
+    optimizer = nnx.Optimizer(
+        model, optax_fn or optax.adamw(learning_rate=0.001, weight_decay=0.1), wrt=nnx.Param
+    )
 
     metric_mods_train = nnx.metrics.MultiMetric(
-        **({'loss': nnx.metrics.Average('loss')}
-           | {name: cls(name) for name, (cls, _) in metrics_train.items()})
+        **(
+            {'loss': nnx.metrics.Average('loss')}
+            | {name: cls(name) for name, (cls, _) in metrics_train.items()}
+        )
     )
     metric_mods_test = nnx.metrics.MultiMetric(
-        **({'loss': nnx.metrics.Average('loss')}
-           | {name: cls(name) for name, (cls, _) in metrics_test.items()})
+        **(
+            {'loss': nnx.metrics.Average('loss')}
+            | {name: cls(name) for name, (cls, _) in metrics_test.items()}
+        )
     )
 
     train_loop = make_train_loop(
@@ -196,11 +222,12 @@ def train_crbm(
         best_model_cond,
         convergence_cond,
         num_epochs,
-        train_shape
+        train_shape,
     )
 
-    nepochs, best_model, records = train_loop(model, optimizer, metric_mods_train, metric_mods_test,
-                                              data, data_test, nnx.Rngs(seed))
+    nepochs, best_model, records = train_loop(
+        model, optimizer, metric_mods_train, metric_mods_test, data, data_test, nnx.Rngs(seed)
+    )
     for key, value in records.items():
         records[key] = np.array(value[:nepochs])
 

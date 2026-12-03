@@ -3,24 +3,26 @@
 MPO tensors are built on the host with NumPy and moved to the active device afterwards. Index
 convention: W[a, b, s, t] = <s| (operator on this site) |t>, with a / b the left / right MPO bonds.
 """
+
 from __future__ import annotations
 
 from typing import Optional
+
 import numpy as np
+from qiskit.quantum_info import SparsePauliOp
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import reverse_cuthill_mckee
-from qiskit.quantum_info import SparsePauliOp
 
 PAULI = {
     'I': np.eye(2),
-    'X': np.array([[0., 1.], [1., 0.]]),
-    'Z': np.array([[1., 0.], [0., -1.]]),
+    'X': np.array([[0.0, 1.0], [1.0, 0.0]]),
+    'Z': np.array([[1.0, 0.0], [0.0, -1.0]]),
 }
 
 Term = tuple[float, dict[int, str]]
 
 
-def pauli_terms(operator: SparsePauliOp, atol: float = 1.e-12) -> list[Term]:
+def pauli_terms(operator: SparsePauliOp, atol: float = 1.0e-12) -> list[Term]:
     """Convert a SparsePauliOp into a list of (coeff, {qubit: 'X' or 'Z'}).
 
     Qubit indices follow the qiskit convention (qubit q is the q-th character from the right of the
@@ -43,8 +45,9 @@ def pauli_terms(operator: SparsePauliOp, atol: float = 1.e-12) -> list[Term]:
     return terms
 
 
-def site_order(terms: list[Term], num_sites: int, method: str = 'snake',
-               positions: Optional[np.ndarray] = None) -> np.ndarray:
+def site_order(
+    terms: list[Term], num_sites: int, method: str = 'snake', positions: Optional[np.ndarray] = None
+) -> np.ndarray:
     """Return order[k] = qubit placed at MPS site k.
 
     - 'snake': geometric boustrophedon (see snake_order) in the direction with the smaller maximum
@@ -59,8 +62,10 @@ def site_order(terms: list[Term], num_sites: int, method: str = 'snake',
         method = 'rcm'
     if method == 'snake':
         candidates = [snake_order(positions, 'rows'), snake_order(positions, 'columns')]
-        return min(candidates, key=lambda order: (cut_sizes(terms, order).max(),
-                                                  cut_sizes(terms, order).mean()))
+        return min(
+            candidates,
+            key=lambda order: (cut_sizes(terms, order).max(), cut_sizes(terms, order).mean()),
+        )
     if method == 'snake-rows':
         return snake_order(positions, 'rows')
     if method == 'snake-columns':
@@ -72,7 +77,7 @@ def site_order(terms: list[Term], num_sites: int, method: str = 'snake',
     for _, ops in terms:
         qubits = sorted(ops)
         for i, q1 in enumerate(qubits):
-            for q2 in qubits[i + 1:]:
+            for q2 in qubits[i + 1 :]:
                 rows += [q1, q2]
                 cols += [q2, q1]
     adjacency = coo_matrix((np.ones(len(rows)), (rows, cols)), shape=(num_sites, num_sites)).tocsr()
@@ -88,12 +93,12 @@ def snake_order(positions: np.ndarray, direction: str = 'rows') -> np.ndarray:
     """
     positions = np.asarray(positions, dtype=float)
     stripe_axis = 1 if direction == 'rows' else 0
-    stripe = np.round(positions[:, stripe_axis] * 2.) / 2.
+    stripe = np.round(positions[:, stripe_axis] * 2.0) / 2.0
     along = positions[:, 1 - stripe_axis]
     order = []
     for istripe, value in enumerate(np.unique(stripe)):
         members = np.nonzero(stripe == value)[0]
-        sign = 1. if istripe % 2 == 0 else -1.
+        sign = 1.0 if istripe % 2 == 0 else -1.0
         order.extend(members[np.argsort(sign * along[members], kind='stable')])
     return np.array(order, dtype=int)
 
@@ -107,7 +112,7 @@ def cut_sizes(terms: list[Term], order: np.ndarray) -> np.ndarray:
     for _, ops in terms:
         if len(ops) > 1:
             sites = site_of[list(ops)]
-            cuts[sites.min():sites.max()] += 1
+            cuts[sites.min() : sites.max()] += 1
     return cuts
 
 
@@ -118,8 +123,9 @@ def permute_terms(terms: list[Term], order: np.ndarray) -> list[Term]:
     return [(coeff, {int(qubit_to_site[q]): op for q, op in ops.items()}) for coeff, ops in terms]
 
 
-def build_mpo(terms: list[Term], num_sites: int, compress: bool = True,
-              tol: float = 1.e-13) -> list[np.ndarray]:
+def build_mpo(
+    terms: list[Term], num_sites: int, compress: bool = True, tol: float = 1.0e-13
+) -> list[np.ndarray]:
     """Exact MPO of sum_t coeff_t prod_{j in t} op_{t,j}, optionally SVD-compressed
     (numerically lossless with the given relative tolerance). See automaton_mpo."""
     mpo = automaton_mpo(terms, num_sites)[0]
@@ -203,7 +209,7 @@ def _state_sort_key(key):
     return (1, key)
 
 
-def compress_mpo(mpo: list[np.ndarray], tol: float = 1.e-13) -> list[np.ndarray]:
+def compress_mpo(mpo: list[np.ndarray], tol: float = 1.0e-13) -> list[np.ndarray]:
     """SVD-compress an MPO with a left-to-right then right-to-left sweep.
 
     Singular values below tol * (largest singular value) are dropped, which removes only exact
@@ -229,7 +235,8 @@ def compress_mpo(mpo: list[np.ndarray], tol: float = 1.e-13) -> list[np.ndarray]
             keep = max(1, int(np.count_nonzero(s > tol * s[0])))
             mpo[site] = vh[:keep].reshape(keep, wr, d1, d2)
             carry = u[:, :keep] * s[None, :keep]
-            mpo[site - 1] = np.tensordot(mpo[site - 1], carry, axes=([1], [0])).transpose(0, 3, 1, 2)
+            mpo[site - 1] = np.tensordot(mpo[site - 1], carry, axes=([1], [0]))
+            mpo[site - 1] = mpo[site - 1].transpose(0, 3, 1, 2)
     return mpo
 
 
@@ -248,7 +255,7 @@ def mpo_to_dense(mpo: list[np.ndarray]) -> np.ndarray:
 
 def terms_to_dense(terms: list[Term], num_sites: int) -> np.ndarray:
     """Dense matrix of a site-indexed term list (site 0 = most significant index). For tests."""
-    dim = 2 ** num_sites
+    dim = 2**num_sites
     matrix = np.zeros((dim, dim))
     for coeff, ops in terms:
         mat = np.eye(1)
@@ -262,8 +269,12 @@ def mpo_bond_dims(mpo: list[np.ndarray]) -> list[int]:
     return [w.shape[1] for w in mpo[:-1]]
 
 
-def make_mpo(operator: SparsePauliOp | list[Term], num_sites: Optional[int] = None,
-             order: Optional[np.ndarray] = None, compress: bool = True) -> list[np.ndarray]:
+def make_mpo(
+    operator: SparsePauliOp | list[Term],
+    num_sites: Optional[int] = None,
+    order: Optional[np.ndarray] = None,
+    compress: bool = True,
+) -> list[np.ndarray]:
     """Convenience wrapper: Pauli operator (qubit-indexed) -> host MPO in the given site order."""
     if isinstance(operator, SparsePauliOp):
         num_sites = operator.num_qubits

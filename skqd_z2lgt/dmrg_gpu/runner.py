@@ -1,21 +1,45 @@
 """High-level entry point: build a Z2 LGT problem, run DMRG on the active backend, measure."""
+
 from __future__ import annotations
 
 import logging
 import os
 from typing import Callable, Optional
+
 import numpy as np
 from heavyhex_qft.triangular_z2 import TriangularZ2Lattice
-from .backend import xp
-from .mpo import automaton_mpo, build_mpo, pauli_terms, permute_terms, site_order, mpo_bond_dims, cut_sizes
-from .models import base_link_state, dual_problem, primal_problem
-from .sweeps import Sweeps
-from .dmrg import (two_site_dmrg, product_mps, random_mps, expectation, z_string_expectation,
-                   sample_bitstrings, SweepRecord, overlap,
-                   energy_and_variance)
+
 from .analysis import extrapolate
-from .checkpoint import (PROBLEM_KEYS, check_compatible, load_checkpoint, problem_meta,
-                         save_checkpoint)
+from .backend import xp
+from .checkpoint import (
+    PROBLEM_KEYS,
+    check_compatible,
+    load_checkpoint,
+    problem_meta,
+    save_checkpoint,
+)
+from .dmrg import (
+    SweepRecord,
+    energy_and_variance,
+    expectation,
+    overlap,
+    product_mps,
+    random_mps,
+    sample_bitstrings,
+    two_site_dmrg,
+    z_string_expectation,
+)
+from .models import base_link_state, dual_problem, primal_problem
+from .mpo import (
+    automaton_mpo,
+    build_mpo,
+    cut_sizes,
+    mpo_bond_dims,
+    pauli_terms,
+    permute_terms,
+    site_order,
+)
+from .sweeps import Sweeps
 from .symmetric import GaussLawChain, SymmetricMPS, operator_charges, symmetric_two_site_dmrg
 
 LOG = logging.getLogger(__name__)
@@ -23,8 +47,8 @@ LOG = logging.getLogger(__name__)
 DEFAULT_SWEEPS = {
     'nsweeps': 8,
     'maxdim': [16, 32, 64, 128, 256],
-    'cutoff': [1.e-10],
-    'noise': [1.e-3, 1.e-4, 1.e-5, 1.e-6, 0.],
+    'cutoff': [1.0e-10],
+    'noise': [1.0e-3, 1.0e-4, 1.0e-5, 1.0e-6, 0.0],
 }
 
 
@@ -34,7 +58,7 @@ def solve(
     charged_vertices: list[int],
     model: str = 'dual',
     charged_plaquettes: Optional[list[int]] = None,
-    penalty: float = 4.,
+    penalty: float = 4.0,
     sweeps: Optional[Sweeps | dict | str] = None,
     ordering: str = 'snake',
     svd_method: str = 'svd',
@@ -46,11 +70,11 @@ def solve(
     num_samples: int = 0,
     callback: Optional[Callable[[SweepRecord], None]] = None,
     nstates: int = 1,
-    excited_weight: float = 20.,
+    excited_weight: float = 20.0,
     measure_variance: bool = False,
     initial_state=None,
     checkpoint: Optional[str] = None,
-    resume: bool = False
+    resume: bool = False,
 ) -> dict:
     """Ground state of the Z2 LGT in the given charge sector.
 
@@ -90,7 +114,7 @@ def solve(
         problem = primal_problem(lattice, plaquette_energy, link_state, penalty)
     elif model == 'primal-sym':
         # Exact Gauss-law symmetry: no penalty terms
-        problem = primal_problem(lattice, plaquette_energy, link_state, 0.)
+        problem = primal_problem(lattice, plaquette_energy, link_state, 0.0)
         if nstates != 1:
             raise NotImplementedError('nstates > 1 is not implemented for primal-sym')
     else:
@@ -101,12 +125,27 @@ def solve(
     order = site_order(all_terms, nsites, ordering, positions=problem.positions)
     host_mpo = build_mpo(permute_terms(all_terms, order), nsites)
     mpo = [xp.asarray_dev(w) for w in host_mpo]
-    LOG.info('%s model: %d sites, ordering %s (max cut %d), MPO bond dims max %d', model, nsites,
-             ordering, cut_sizes(all_terms, order).max(), max(mpo_bond_dims(host_mpo), default=1))
+    LOG.info(
+        '%s model: %d sites, ordering %s (max cut %d), MPO bond dims max %d',
+        model,
+        nsites,
+        ordering,
+        cut_sizes(all_terms, order).max(),
+        max(mpo_bond_dims(host_mpo), default=1),
+    )
 
-    meta = problem_meta(model, lattice.graph.attrs['configuration'], plaquette_energy,
-                        charged_vertices, charged_plaquettes, ordering, order, nsites, penalty,
-                        sweeps.to_dict())
+    meta = problem_meta(
+        model,
+        lattice.graph.attrs['configuration'],
+        plaquette_energy,
+        charged_vertices,
+        charged_plaquettes,
+        ordering,
+        order,
+        nsites,
+        penalty,
+        sweeps.to_dict(),
+    )
     start_sweep, history = 0, None
     if checkpoint is not None and nstates != 1:
         raise NotImplementedError('Checkpointing is implemented for the ground state only')
@@ -117,13 +156,15 @@ def solve(
         LOG.info('Resuming from %s after sweep %d', checkpoint, start_sweep - 1)
     on_sweep = None
     if checkpoint is not None:
+
         def on_sweep(_, state, hist):
             save_checkpoint(checkpoint, meta, state, hist)
 
     if initial_state is not None:
         expected_type = SymmetricMPS if model == 'primal-sym' else list
         if not isinstance(initial_state, expected_type) or (
-                expected_type is list and len(initial_state) != nsites):
+            expected_type is list and len(initial_state) != nsites
+        ):
             raise ValueError('initial_state does not match the model / number of sites')
 
     if init == 'auto':
@@ -141,37 +182,65 @@ def solve(
     final_state = None
     if model == 'primal-sym':
         sym_result, final_state = _solve_symmetric(
-            problem, order, mpo, sweeps, svd_method, energy_tol, callback, measure_variance,
-            init_bond_dim, init, seed, init_noise, initial_state, start_sweep, history, on_sweep)
+            problem,
+            order,
+            mpo,
+            sweeps,
+            svd_method,
+            energy_tol,
+            callback,
+            measure_variance,
+            init_bond_dim,
+            init,
+            seed,
+            init_noise,
+            initial_state,
+            start_sweep,
+            history,
+            on_sweep,
+        )
         results.append(sym_result)
     for istate in range(len(results), nstates):
         if nstates > 1:
             LOG.info('State %d', istate)
         first = istate == 0
-        start = initial_state if first and initial_state is not None else \
-            initial_mps(seed + istate)
-        results.append(two_site_dmrg(mpo, start, sweeps,
-                                     svd_method=svd_method, energy_tol=energy_tol,
-                                     callback=callback,
-                                     orthogonal_to=[res.mps for res in results],
-                                     weight=excited_weight, measure_variance=measure_variance,
-                                     start_sweep=start_sweep if first else 0,
-                                     history=history if first else None,
-                                     on_sweep=on_sweep if first else None))
+        start = initial_state if first and initial_state is not None else initial_mps(seed + istate)
+        results.append(
+            two_site_dmrg(
+                mpo,
+                start,
+                sweeps,
+                svd_method=svd_method,
+                energy_tol=energy_tol,
+                callback=callback,
+                orthogonal_to=[res.mps for res in results],
+                weight=excited_weight,
+                measure_variance=measure_variance,
+                start_sweep=start_sweep if first else 0,
+                history=history if first else None,
+                on_sweep=on_sweep if first else None,
+            )
+        )
     result = results[0]
     if final_state is None:
         final_state = result.mps
 
     # Physical energy without the penalty
-    physical_mpo = [xp.asarray_dev(w) for w in
-                    build_mpo(permute_terms(pauli_terms(problem.hamiltonian), order), nsites)]
+    physical_mpo = [
+        xp.asarray_dev(w)
+        for w in build_mpo(permute_terms(pauli_terms(problem.hamiltonian), order), nsites)
+    ]
     energies = np.array([expectation(res.mps, physical_mpo) for res in results])
     energy = energies[0]
 
     qubit_to_site = np.empty(nsites, dtype=int)
     qubit_to_site[order] = np.arange(nsites)
-    gauss = np.array([z_string_expectation(result.mps, qubit_to_site[support])
-                      for support in problem.gauss_supports])
+    gauss = np.array(
+        [
+            z_string_expectation(result.mps, qubit_to_site[support])
+            for support in problem.gauss_supports
+        ]
+    )
 
     output = {
         'model': model,
@@ -192,9 +261,8 @@ def solve(
         'excited_mps': [res.mps for res in results[1:]],
         'excited_histories': [res.history for res in results[1:]],
         'state_penalty_energies': np.array([expectation(res.mps, mpo) for res in results])
-                                  - energies,
-        'state_overlaps': np.array([[overlap(r1.mps, r2.mps) for r2 in results]
-                                    for r1 in results]),
+        - energies,
+        'state_overlaps': np.array([[overlap(r1.mps, r2.mps) for r2 in results] for r1 in results]),
         # Variance of the DMRG Hamiltonian (incl. penalty), equal to that of H within the sector
         'variances': np.array([energy_and_variance(res.mps, mpo)[1] for res in results]),
         'extrapolation': extrapolate(result.history),
@@ -209,9 +277,24 @@ def solve(
     return output
 
 
-def _solve_symmetric(problem, order, dense_mpo, sweeps, svd_method, energy_tol, callback,
-                     measure_variance, init_bond_dim, init, seed, init_noise, initial_state=None,
-                     start_sweep=0, history=None, on_sweep=None):
+def _solve_symmetric(
+    problem,
+    order,
+    dense_mpo,
+    sweeps,
+    svd_method,
+    energy_tol,
+    callback,
+    measure_variance,
+    init_bond_dim,
+    init,
+    seed,
+    init_noise,
+    initial_state=None,
+    start_sweep=0,
+    history=None,
+    on_sweep=None,
+):
     """Exact-Gauss-law DMRG; returns (DMRGResult whose mps is the equivalent dense MPS,
     final SymmetricMPS)."""
     nsites = problem.num_qubits
@@ -225,22 +308,38 @@ def _solve_symmetric(problem, order, dense_mpo, sweeps, svd_method, energy_tol, 
     terms = permute_terms(pauli_terms(problem.hamiltonian), order)
     mpo_host, bond_keys = automaton_mpo(terms, nsites)
     deltas = operator_charges(bond_keys, masks)
-    LOG.info('primal-sym: max allowed labels per bond %d, automaton MPO bond max %d',
-             max(len(a) for a in chain.allowed), max(w.shape[1] for w in mpo_host[:-1]))
+    LOG.info(
+        'primal-sym: max allowed labels per bond %d, automaton MPO bond max %d',
+        max(len(a) for a in chain.allowed),
+        max(w.shape[1] for w in mpo_host[:-1]),
+    )
     if initial_state is not None:
-        if not np.array_equal(initial_state.chain.masks, masks) or \
-                initial_state.chain.target != target:
+        if (
+            not np.array_equal(initial_state.chain.masks, masks)
+            or initial_state.chain.target != target
+        ):
             raise ValueError('initial_state belongs to a different chain or charge sector')
         sym_mps = initial_state
     elif init in ('auto', 'basis'):
-        sym_mps = SymmetricMPS.from_bits(chain, np.asarray(problem.initial_bits)[order],
-                                         noise=init_noise, seed=seed)
+        sym_mps = SymmetricMPS.from_bits(
+            chain, np.asarray(problem.initial_bits)[order], noise=init_noise, seed=seed
+        )
     else:
         sym_mps = SymmetricMPS.random(chain, block_dim=max(1, init_bond_dim // 8), seed=seed)
-    result, final = symmetric_two_site_dmrg(chain, mpo_host, deltas, sym_mps, sweeps,
-                                            svd_method=svd_method, energy_tol=energy_tol,
-                                            callback=callback, measure_variance=measure_variance,
-                                            dense_mpo=dense_mpo, seed=seed,
-                                            start_sweep=start_sweep, history=history,
-                                            on_sweep=on_sweep)
+    result, final = symmetric_two_site_dmrg(
+        chain,
+        mpo_host,
+        deltas,
+        sym_mps,
+        sweeps,
+        svd_method=svd_method,
+        energy_tol=energy_tol,
+        callback=callback,
+        measure_variance=measure_variance,
+        dense_mpo=dense_mpo,
+        seed=seed,
+        start_sweep=start_sweep,
+        history=history,
+        on_sweep=on_sweep,
+    )
     return result, final

@@ -1,30 +1,32 @@
-import os
 import asyncio
-from pathlib import Path
+import hashlib
 import logging
 import math
-import hashlib
-from qiskit import QuantumCircuit
-from qiskit_ibm_runtime import Batch, QiskitRuntimeService
-from prefect import flow, get_run_logger, task, runtime
+import os
+from pathlib import Path
+
+from prefect import flow, get_run_logger, runtime, task
 from prefect.assets import materialize
 from prefect.cache_policies import CacheKeyFnPolicy
 from prefect.context import get_run_context
 from prefect.filesystems import LocalFileSystem
 from prefect.transactions import CommitMode, transaction
 from prefect.variables import Variable
-from qcsc_prefect_executor.from_blocks import run_job_from_blocks
-from qcsc_prefect_blocks.common import HPCProfileBlock
 from qcsc_prefect.integrations.qiskit import QiskitRuntimeConfig
+from qcsc_prefect_blocks.common import HPCProfileBlock
+from qcsc_prefect_executor.from_blocks import run_job_from_blocks
+from qiskit import QuantumCircuit
+from qiskit_ibm_runtime import Batch, QiskitRuntimeService
+
+from skqd_z2lgt.orchestration.diagonalize import get_expected_footprint
+from skqd_z2lgt.orchestration.io import check_skqd_snapshot, load_dmrg, load_skqd_result
+from skqd_z2lgt.orchestration.open_output import open_from_yaml, open_output
 from skqd_z2lgt.orchestration.parameters import Parameters
-from skqd_z2lgt.orchestration.open_output import open_output, open_from_yaml
 from skqd_z2lgt.orchestration.sample_quantum import (
     get_trotter_circuits,
+    retrieve_samples,
     submit_sampler_job,
-    retrieve_samples
 )
-from skqd_z2lgt.orchestration.diagonalize import get_expected_footprint
-from skqd_z2lgt.orchestration.io import load_dmrg, load_skqd_result, check_skqd_snapshot
 
 
 @flow(persist_result=True, result_serializer='json')
@@ -34,9 +36,11 @@ async def skqd_z2lgt(parameters: Parameters) -> float:
     logger.setLevel(logging.INFO)
 
     open_output(parameters, logger)
-    suffices = [f'dt{idt}_k{step}'
-                for idt in range(len(parameters.circuit.dts))
-                for step in parameters.circuit.sampled_steps]
+    suffices = [
+        f'dt{idt}_k{step}'
+        for idt in range(len(parameters.circuit.dts))
+        for step in parameters.circuit.sampled_steps
+    ]
     raw_filenames = [f'data/raw/{e}_{s}.h5' for e in ['exp', 'ref'] for s in suffices]
     reco_exp_filenames = [f'data/reco/exp_{s}.h5' for s in suffices]
     reco_ref_filenames = [f'data/reco/ref_{s}.h5' for s in suffices]
@@ -55,34 +59,34 @@ async def skqd_z2lgt(parameters: Parameters) -> float:
         dmrg_future = dmrg.with_options(
             assets=[(Path(parameters.pkgpath) / 'dmrg.h5').as_uri()],
             cache_policy=cache_policy,
-            result_storage=result_storage
+            result_storage=result_storage,
         ).submit(parameters)
-    
+
     await sample_quantum.with_options(
         assets=[(Path(parameters.pkgpath) / f).as_uri() for f in raw_filenames],
         cache_policy=cache_policy,
-        result_storage=result_storage
+        result_storage=result_storage,
     )(parameters)
 
     await preprocess.with_options(
         assets=[(Path(parameters.pkgpath) / f).as_uri() for f in reco_filenames],
         asset_deps=[(Path(parameters.pkgpath) / f).as_uri() for f in raw_filenames],
         cache_policy=cache_policy,
-        result_storage=result_storage
+        result_storage=result_storage,
     )(parameters)
 
     await train_generators.with_options(
         assets=[(Path(parameters.pkgpath) / f).as_uri() for f in crbm_filenames],
         asset_deps=[(Path(parameters.pkgpath) / f).as_uri() for f in reco_ref_filenames],
         cache_policy=cache_policy,
-        result_storage=result_storage
+        result_storage=result_storage,
     )(parameters)
 
     energy_cr = await diagonalize.with_options(
         assets=[(Path(parameters.pkgpath) / 'skqd_cr.h5').as_uri()],
         asset_deps=[(Path(parameters.pkgpath) / f).as_uri() for f in reco_exp_filenames],
         cache_policy=cache_policy,
-        result_storage=result_storage
+        result_storage=result_storage,
     )(parameters)
 
     if parameters.dmrg:
@@ -127,7 +131,7 @@ async def dmrg(parameters: Parameters):
         work_dir=Path(parameters.pkgpath) / 'work/dmrg',
         user_args=[str(Path(__file__).parents[0] / 'dmrg.py'), parameters.pkgpath],
         script_filename='run',
-        execution_profile_overrides={'walltime': '01:00:00'}
+        execution_profile_overrides={'walltime': '01:00:00'},
     )
     if result.exit_status != 0:
         raise RuntimeError(f"DMRG job failed: exit_status={result.exit_status}")
@@ -163,34 +167,31 @@ async def sample_quantum(parameters: Parameters):
                 job_ids[(etype, idt, step)] = await submit_quantum_job.with_options(
                     cache_policy=cache_policy,
                     name=f'submit_quantum_job_{etype}_dt{idt}_k{step}',
-                    result_storage=task_instance.result_storage
+                    result_storage=task_instance.result_storage,
                 )(parameters, circuit, etype, idt, step)
 
     futures = {}
     for (etype, idt, step), job_id in job_ids.items():
         with transaction(commit_mode=CommitMode.EAGER):
+            raw_path = Path(parameters.pkgpath) / f'data/raw/{etype}_dt{idt}_k{step}.h5'
             fut = retrieve_quantum_result.with_options(
-                    assets=[(Path(parameters.pkgpath) / f'data/raw/{etype}_dt{idt}_k{step}.h5').as_uri()],
-                    cache_policy=task_instance.cache_policy,
-                    name=f'retrieve_quantum_result_{etype}_dt{idt}_k{step}',
-                    result_storage=task_instance.result_storage
-                ).submit(parameters, job_id, etype, idt, step, service)
+                assets=[raw_path.as_uri()],
+                cache_policy=task_instance.cache_policy,
+                name=f'retrieve_quantum_result_{etype}_dt{idt}_k{step}',
+                result_storage=task_instance.result_storage,
+            ).submit(parameters, job_id, etype, idt, step, service)
         futures[(etype, idt, step)] = fut
 
     exit_statuses = {key: fut.result() for key, fut in futures.items()}
     if any(s != 0 for s in exit_statuses.values()):
         raise RuntimeError(f"Sample quantum job failed: exit_statuses={exit_statuses}")
-    
+
     return 0
 
 
 @task
 async def submit_quantum_job(
-    parameters: Parameters,
-    circuit: QuantumCircuit,
-    etype: str,
-    idt: int,
-    step: int
+    parameters: Parameters, circuit: QuantumCircuit, etype: str, idt: int, step: int
 ) -> str:
     logger = get_run_logger()
     job_id = submit_sampler_job(parameters, circuit, etype, idt, step, runtime.flow_run.name)
@@ -205,7 +206,7 @@ async def retrieve_quantum_result(
     etype: str,
     idt: int,
     step: int,
-    service: QiskitRuntimeService
+    service: QiskitRuntimeService,
 ):
     logger = get_run_logger()
     retrieve_samples(parameters, job_id, etype, idt, step, service=service)
@@ -222,7 +223,7 @@ async def preprocess(parameters: Parameters):
         work_dir=Path(parameters.pkgpath) / 'work/preprocess',
         user_args=[str(Path(__file__).parents[0] / 'preprocess.py'), parameters.pkgpath],
         script_filename='run',
-        execution_profile_overrides={'walltime': '00:30:00'}
+        execution_profile_overrides={'walltime': '00:30:00'},
     )
     if result.exit_status != 0:
         raise RuntimeError(f"Preprocess job failed: exit_status={result.exit_status}")
@@ -253,12 +254,13 @@ async def train_generators(parameters: Parameters):
                 igpu = (igpu + 1) % len(gpus)
 
             with transaction(commit_mode=CommitMode.EAGER):
+                reco_path = Path(parameters.pkgpath) / f'data/reco/dt{idt}_k{step}.h5'
                 fut = train_single_generator.with_options(
                     assets=[(Path(parameters.pkgpath) / f'crbm/dt{idt}_k{step}.h5').as_uri()],
-                    asset_deps=[(Path(parameters.pkgpath) / f'data/reco/dt{idt}_k{step}.h5').as_uri()],
+                    asset_deps=[reco_path.as_uri()],
                     cache_policy=task_instance.cache_policy,
                     name=f'train_single_generator_dt{idt}_k{step}',
-                    result_storage=task_instance.result_storage
+                    result_storage=task_instance.result_storage,
                 ).submit(parameters, idt, step, add_args)
             futures[(idt, step)] = fut
 
@@ -280,15 +282,19 @@ async def train_single_generator(parameters: Parameters, idt: int, step: int, ad
         user_args=[
             str(Path(__file__).parents[0] / 'train_generator.py'),
             parameters.pkgpath,
-            '--idt', f'{idt}',
-            '--step', f'{step}'
-        ] + add_args,
+            '--idt',
+            f'{idt}',
+            '--step',
+            f'{step}',
+        ]
+        + add_args,
         script_filename='run',
-        execution_profile_overrides={'walltime': '00:30:00'}
+        execution_profile_overrides={'walltime': '00:30:00'},
     )
     if result.exit_status != 0:
-        raise RuntimeError(f"Train generator ({idt}, {step}) job failed:"
-                           f" exit_status={result.exit_status}")
+        raise RuntimeError(
+            f"Train generator ({idt}, {step}) job failed: exit_status={result.exit_status}"
+        )
 
     return result.exit_status
 
@@ -297,20 +303,24 @@ async def train_single_generator(parameters: Parameters, idt: int, step: int, ad
 async def diagonalize(parameters: Parameters):
     logger = get_run_logger()
     diagonalize_mode = 'cr'
-    
+
     # Determine the required number of nodes
-    gpu_memory = (await Variable.get(parameters.hpc_profile)).get('gpu_memory_gib', 80) *  (2 ** 30)
+    gpu_memory = (await Variable.get(parameters.hpc_profile)).get('gpu_memory_gib', 80) * (2**30)
     footprint = get_expected_footprint(parameters)
     # Give a comfort factor of 1.2
     minimum_num_nodes = footprint * 1.2 / gpu_memory
     num_devices = 2 ** int(math.ceil(math.log2(minimum_num_nodes)))
-    logger.info('Expected footprint %.2f GiB, memory %.2f GiB per GPU. Sharding over %d devices.',
-                footprint / (2 ** 30), gpu_memory / (2 ** 30), num_devices)
+    logger.info(
+        'Expected footprint %.2f GiB, memory %.2f GiB per GPU. Sharding over %d devices.',
+        footprint / (2**30),
+        gpu_memory / (2**30),
+        num_devices,
+    )
 
     user_args = [
         str(Path(__file__).parents[0] / 'diagonalize.py'),
         parameters.pkgpath,
-        diagonalize_mode
+        diagonalize_mode,
     ]
 
     init_iter = 0
@@ -318,13 +328,15 @@ async def diagonalize(parameters: Parameters):
         user_args += ['--resume']
         init_iter = snapshot_iter + 1
 
-    if (gpus := (await Variable.get(parameters.hpc_profile)).get('gpus')):
+    if gpus := (await Variable.get(parameters.hpc_profile)).get('gpus'):
         if isinstance(gpus, list):
             gpus = ','.join(f'{i}' for i in gpus)
         user_args += ['--gpus', gpus]
 
-    if (num_devices > 1
-        and (await HPCProfileBlock.load(parameters.hpc_profile)).hpc_target != 'local'):
+    if (
+        num_devices > 1
+        and (await HPCProfileBlock.load(parameters.hpc_profile)).hpc_target != 'local'
+    ):
         user_args += ['--mpi']
 
     expected_time = 200 * (parameters.skqd.max_iterations - init_iter)
@@ -339,7 +351,7 @@ async def diagonalize(parameters: Parameters):
         work_dir=Path(parameters.pkgpath) / 'work/diagonalize',
         user_args=user_args,
         script_filename='run',
-        execution_profile_overrides={'walltime': walltime, 'num_nodes': num_devices}
+        execution_profile_overrides={'walltime': walltime, 'num_nodes': num_devices},
     )
     if result.exit_status != 0:
         raise RuntimeError(f"Diagonalize job failed: exit_status={result.exit_status}")
@@ -351,14 +363,17 @@ def run():
     from argparse import ArgumentParser
 
     parser = ArgumentParser(prog='skqd_z2lgt')
-    parser.add_argument('parameters', metavar='PATH',
-                        help='Path to a yaml file containing the workflow parameters.')
+    parser.add_argument(
+        'parameters', metavar='PATH', help='Path to a yaml file containing the workflow parameters.'
+    )
     parser.add_argument('--overwrite', action='store_true')
     parser.add_argument('--log-level', metavar='LEVEL', default='INFO', help='Logging level.')
     options = parser.parse_args()
 
-    logging.basicConfig(level=getattr(logging, options.log_level.upper()),
-                        format='%(asctime)s:%(name)s:%(levelname)s %(message)s')
+    logging.basicConfig(
+        level=getattr(logging, options.log_level.upper()),
+        format='%(asctime)s:%(name)s:%(levelname)s %(message)s',
+    )
 
     if os.path.isdir(options.parameters):
         parameters = open_output(options.parameters)
@@ -375,9 +390,6 @@ def deploy():
     os.chdir(Path(__file__).parent)
 
     # Deploy the workflow with specified options.
-    skqd_z2lgt.with_options(
-        version=os.getenv("WF_VERSION", "unknown")
-    ).serve(
-        name="skqd_z2lgt",
-        description="SKQD experiment for Z2 LGT."
+    skqd_z2lgt.with_options(version=os.getenv("WF_VERSION", "unknown")).serve(
+        name="skqd_z2lgt", description="SKQD experiment for Z2 LGT."
     )
