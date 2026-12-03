@@ -1,16 +1,18 @@
 """Circuits."""
+
 from collections.abc import Sequence
 from numbers import Number
 from typing import Optional
+
 import numpy as np
+from heavyhex_qft.plaquette_dual import PlaquetteDual
+from heavyhex_qft.triangular_z2 import TriangularZ2Lattice
 from qiskit import QuantumCircuit
 from qiskit.circuit import Parameter
 from qiskit.converters import circuit_to_dag, dag_to_circuit
-from qiskit.transpiler import Target, PassManager, generate_preset_pass_manager
+from qiskit.transpiler import PassManager, Target, generate_preset_pass_manager
 from qiskit.transpiler.passes import Optimize1qGatesDecomposition, RemoveIdentityEquivalent
 from qiskit_ibm_runtime.transpiler.passes import FoldRzzAngle
-from heavyhex_qft.triangular_z2 import TriangularZ2Lattice
-from heavyhex_qft.plaquette_dual import PlaquetteDual
 
 
 def make_step_circuits(
@@ -20,7 +22,7 @@ def make_step_circuits(
     target: Target,
     initial_state: Optional[np.ndarray] = None,
     layout: Optional[dict[tuple[str, int], int] | list[int]] = None,
-    optimization_level: int = 3
+    optimization_level: int = 3,
 ) -> tuple[tuple[QuantumCircuit, ...], list[int]]:
     """Make circuits.
 
@@ -55,7 +57,7 @@ def make_step_circuits(
         # Here we assume that the ground state has a significant overlap with the minimum-weight
         # state, which should be a reasonble assumption in the weak-coupling regime.
         link_qubits = lattice.link_qubits()
-        link_ids = lattice.link_ids        
+        link_ids = lattice.link_ids
         for idx in np.nonzero(initial_state[::-1])[0]:
             circuit.x(link_qubits[link_ids[idx]])
     circuits.append(pm.run(circuit))
@@ -74,7 +76,7 @@ def make_step_circuits(
     circuit.compose(lattice.electric_evolution(0.5 * delta_t), inplace=True)
     circuit.compose(lattice.magnetic_evolution(plaquette_energy, dt, basis_2q='cz'), inplace=True)
     circuit.compose(lattice.electric_evolution(-0.5 * delta_t), inplace=True)
-    circuits.append(pm.run(circuit).assign_parameters({dt: 0.}))
+    circuits.append(pm.run(circuit).assign_parameters({dt: 0.0}))
 
     # Trotter double
     circuit = circuit.copy_empty_like()
@@ -104,11 +106,7 @@ def make_step_circuits(
     return tuple(circuits), layout
 
 
-def make_plaquette_circuits(
-    dual_lattice: PlaquetteDual,
-    plaquette_energy: float,
-    delta_t: float
-):
+def make_plaquette_circuits(dual_lattice: PlaquetteDual, plaquette_energy: float, delta_t: float):
     """Make dual lattice circuits."""
     circuits = []
 
@@ -131,8 +129,9 @@ def make_plaquette_circuits(
     circuits.append(circuit)
 
     circuit = QuantumCircuit(dual_lattice.num_active_plaquettes, dual_lattice.num_active_plaquettes)
-    circuit.measure(range(dual_lattice.num_active_plaquettes),
-                    range(dual_lattice.num_active_plaquettes))
+    circuit.measure(
+        range(dual_lattice.num_active_plaquettes), range(dual_lattice.num_active_plaquettes)
+    )
     circuits.append(circuit)
 
     return circuits
@@ -143,7 +142,7 @@ def compose_trotter_circuits(
     single_step: QuantumCircuit,
     double_step: QuantumCircuit,
     measure: QuantumCircuit,
-    steps: int | Sequence[int]
+    steps: int | Sequence[int],
 ):
     """Make Trotter evolution circuits from single-step and measurement circuits."""
     if isinstance(steps, Number):
@@ -166,7 +165,7 @@ def trim_idle_qubits(circuit, layin_map: Optional[dict[int, int] | list[int]] = 
     if not layin_map:
         if circuit.layout is None:
             raise ValueError('layin_map is required for a circuit without layout')
-        
+
         init_layout = circuit.layout.initial_layout
         qreg = next(reg for reg in init_layout._regs if reg.name != 'ancilla')
         layin_map = {}
@@ -179,8 +178,11 @@ def trim_idle_qubits(circuit, layin_map: Optional[dict[int, int] | list[int]] = 
 
     num_logical_qubits = len(layin_map)
     dag = circuit_to_dag(circuit)
-    subdag = next(d for d in dag.separable_circuits(remove_idle_qubits=True)
-                  if d.num_qubits() == num_logical_qubits)
+    subdag = next(
+        d
+        for d in dag.separable_circuits(remove_idle_qubits=True)
+        if d.num_qubits() == num_logical_qubits
+    )
     trimmed_circuit = dag_to_circuit(subdag)
     qreg = circuit.qregs[0]
     compose_onto = [layin_map[qreg.index(q)] for q in trimmed_circuit.qubits]

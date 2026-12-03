@@ -1,5 +1,7 @@
 """Training evaluation metrics."""
+
 from collections.abc import Callable
+
 import jax.numpy as jnp
 
 
@@ -13,9 +15,11 @@ def success_rate(num_gen) -> Callable:
 
 
 def l2_weights(model, u_batch, v_batch, updates):
-    return (jnp.mean(jnp.square(model.weights_vu))
-            + jnp.mean(jnp.square(model.weights_hu))
-            + jnp.mean(jnp.square(model.weights_hv)))
+    return (
+        jnp.mean(jnp.square(model.weights_vu))
+        + jnp.mean(jnp.square(model.weights_hu))
+        + jnp.mean(jnp.square(model.weights_hv))
+    )
 
 
 def l2_biases(model, u_batch, v_batch, updates):

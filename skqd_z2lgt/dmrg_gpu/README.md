@@ -145,11 +145,15 @@ from skqd_z2lgt.dmrg_gpu.models import make_lattice
 from skqd_z2lgt.dmrg_gpu.runner import solve
 from skqd_z2lgt.dmrg_gpu.sweeps import Sweeps
 
-xp.configure('cupy', device=0)            # or 'numpy'
-lattice = make_lattice((4, 7))            # or a configuration string
-res = solve(lattice, 1.2, [9, 13], model='dual',
-            sweeps=Sweeps(nsweeps=10, maxdim=[16, 32, 128], cutoff=1e-12,
-                          noise=[1e-5, 1e-6, 0.]))
+xp.configure('cupy', device=0)  # or 'numpy'
+lattice = make_lattice((4, 7))  # or a configuration string
+res = solve(
+    lattice,
+    1.2,
+    [9, 13],
+    model='dual',
+    sweeps=Sweeps(nsweeps=10, maxdim=[16, 32, 128], cutoff=1e-12, noise=[1e-5, 1e-6, 0.0]),
+)
 res['energy'], res['mps_bond_dims'].max(), res['history'][-1]
 ```
 
@@ -197,8 +201,10 @@ checkpoint of a different problem (model, lattice, coupling, charges, ordering, 
 
 ```python
 from skqd_z2lgt.dmrg_gpu.scan import scan
-results = scan(lattice, [0.8, 1.0, 1.2, 1.4], [9, 13], model='dual', cold_every=2,
-               bidirectional=True)
+
+results = scan(
+    lattice, [0.8, 1.0, 1.2, 1.4], [9, 13], model='dual', cold_every=2, bidirectional=True
+)
 ```
 
 Each point starts from the converged state of the previous coupling. Warm starts can stay trapped

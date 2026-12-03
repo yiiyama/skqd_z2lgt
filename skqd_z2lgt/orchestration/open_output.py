@@ -1,10 +1,13 @@
 """Set up the output directory and write the parameters JSON."""
-import os
+
 import logging
-from typing import Optional
-import yaml
+import os
 from pathlib import Path
+from typing import Optional
+
 from pydantic import BaseModel
+
+import yaml
 from skqd_z2lgt.orchestration.parameters import Parameters
 
 
@@ -13,7 +16,7 @@ def compare_models(model1: BaseModel, model2: BaseModel, _current: str = ''):
         value1 = getattr(model1, field)
         value2 = getattr(model2, field)
         if isinstance(value1, BaseModel):
-            if (mismatch := compare_models(value1, value2, f'{_current}{field}.')):
+            if mismatch := compare_models(value1, value2, f'{_current}{field}.'):
                 return mismatch
         elif value1 != value2:
             return f'{_current}{field}', value1, value2
@@ -22,7 +25,7 @@ def compare_models(model1: BaseModel, model2: BaseModel, _current: str = ''):
 def open_output(
     parameters: Parameters | str | Path,
     overwrite: bool = False,
-    logger: Optional[logging.Logger] = None
+    logger: Optional[logging.Logger] = None,
 ) -> Parameters:
     """Open a new output HDF5 file and set it up for the workflow, or validate an existing file.
 
@@ -54,16 +57,15 @@ def open_output(
     params.pkgpath = str(pkgpath)
 
     if isinstance(parameters, Parameters) and (mismatch := compare_models(params, parameters)):
-        raise RuntimeError(f'Saved parameters do not match at {mismatch[0]}:'
-                           f' {mismatch[1]} != {mismatch[2]}')
+        raise RuntimeError(
+            f'Saved parameters do not match at {mismatch[0]}: {mismatch[1]} != {mismatch[2]}'
+        )
 
     return params
 
 
 def open_from_yaml(
-    path: str | Path,
-    overwrite: bool = False,
-    logger: Optional[logging.Logger] = None
+    path: str | Path, overwrite: bool = False, logger: Optional[logging.Logger] = None
 ) -> Parameters:
     """Load the parameters from a YAML file and open the output directory at pkgpath."""
     with open(path, 'r', encoding='utf-8') as src:

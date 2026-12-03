@@ -1,24 +1,24 @@
 """Iterative SQD with perturbative core."""
-from collections.abc import Callable
-import math
+
 import logging
+import math
+from collections.abc import Callable
 from typing import Any, Optional
-import numpy as np
-from numpy.typing import NDArray
+
 import jax
 import jax.numpy as jnp
-from jax.experimental import io_callback
-from jax.sharding import get_abstract_mesh, PartitionSpec as P
+import numpy as np
 from flax import nnx
+from jax.experimental import io_callback
+from jax.sharding import PartitionSpec as P
+from jax.sharding import get_abstract_mesh
+from numpy.typing import NDArray
 from rqutils.paulis.symplectic import PauliSumXZ
 from rqutils.sqd import SQDOptions, run_sqd
 
 
 def make_pt_core(
-    num_bits: int,
-    max_excitations: int,
-    add_padding: bool = True,
-    packed: bool = True
+    num_bits: int, max_excitations: int, add_padding: bool = True, packed: bool = True
 ):
     """Return all bit combinations for the given number of total bits and maximum excitations.
 
@@ -49,13 +49,15 @@ def make_pt_core(
             rows = np.nonzero(endpoints == startpoint - 1)[0]
             nrows = rows.shape[0]
             size = nrows * (num_bits - startpoint)
-            states_e[idx:idx + size] = (states[rows, None] + eye[startpoint:]).reshape((-1, nbytes))
-            endpoints_e[idx:idx + size] = np.tile(np.arange(startpoint, num_bits), nrows)
+            states_e[idx : idx + size] = (states[rows, None] + eye[startpoint:]).reshape(
+                (-1, nbytes)
+            )
+            endpoints_e[idx : idx + size] = np.tile(np.arange(startpoint, num_bits), nrows)
             idx += size
 
         states = states_e
         endpoints = endpoints_e
-        all_states[cum_combs[nbits - 1]:cum_combs[nbits]] = states
+        all_states[cum_combs[nbits - 1] : cum_combs[nbits]] = states
 
     if not packed:
         all_states = np.unpackbits(all_states, axis=1)[:, :num_bits]
@@ -66,6 +68,7 @@ def make_pt_core(
 @nnx.jit(static_argnames=['num_gen'])
 def generate_recovery(generators, num_gen, args):
     """Generate states with a stack of CRBMs from batched syndrome and plaquette data."""
+
     @nnx.vmap
     @nnx.scan(in_axes=(nnx.Carry, 0, 0), out_axes=(nnx.Carry, 0))
     def generate_fn(generator, syndrome_batch, plaq_batch):
@@ -83,12 +86,10 @@ def generate_recovery(generators, num_gen, args):
 
 class ProductStateSampler(nnx.Module):
     """Simulated sampling of a product state Rx(theta)^n|0>."""
+
     def __init__(self, num_qubits: int, angle: float, *, rngs: nnx.Rngs):
         self.threshold = nnx.Param(
-            jnp.concatenate([
-                jnp.array([0.]),
-                jnp.full((num_qubits,), 0.5 - 0.5 * jnp.cos(angle))
-            ])
+            jnp.concatenate([jnp.array([0.0]), jnp.full((num_qubits,), 0.5 - 0.5 * jnp.cos(angle))])
         )
         self.rngs = rngs
 
@@ -101,6 +102,7 @@ class ProductStateSampler(nnx.Module):
 @nnx.jit(static_argnames=['num_gen'])
 def generate_random(generators, num_gen, args):
     """Generate states with a stack of ProductStateSamplers."""
+
     @nnx.vmap
     @nnx.scan(in_axes=(nnx.Carry, 0), out_axes=(nnx.Carry, 0))
     def generate_fn(generator, batch):
@@ -116,7 +118,7 @@ def generate_random(generators, num_gen, args):
 def best_n_states(probs, states_u, n, pt_max=None):
     counts = jnp.sum(jnp.bitwise_count(states_u), axis=1)
     if pt_max is not None:
-        probs = jnp.where(counts > pt_max, probs, 0.)
+        probs = jnp.where(counts > pt_max, probs, 0.0)
     sorted_probs, indices = jax.lax.top_k(probs, k=n)
     return sorted_probs, states_u[indices]
 
@@ -127,16 +129,19 @@ def compose_and_diagonalize(
     gen_states: NDArray,
     pt_core: NDArray,
     carryover: NDArray,
-    return_best: int = 0
+    return_best: int = 0,
 ):
     states_list = [gen_states, pt_core, carryover]
-    if (not (mesh := get_abstract_mesh()).empty
-            and (resid := sum(arr.shape[0] for arr in states_list) % mesh.size) != 0):
+    if (
+        not (mesh := get_abstract_mesh()).empty
+        and (resid := sum(arr.shape[0] for arr in states_list) % mesh.size) != 0
+    ):
         states_list.append(jnp.zeros((mesh.size - resid, gen_states.shape[-1]), dtype=np.uint8))
     states_p = jnp.concatenate(states_list, axis=0)
     options = SQDOptions(shard_bundle=0)
-    eigval, eigvec, states_u, subspace_dim = run_sqd(hamiltonian, states_p, states_p.shape[0],
-                                                     options=options)
+    eigval, eigvec, states_u, subspace_dim = run_sqd(
+        hamiltonian, states_p, states_p.shape[0], options=options
+    )
     if return_best == 0:
         return eigval, subspace_dim
     if return_best == -1:
@@ -150,9 +155,9 @@ def compose_and_diagonalize(
             probs, states_u = jax.shard_map(
                 best_n_states,
                 in_specs=(P(mesh.axis_names), P(mesh.axis_names, None), P(None), P(None)),
-                out_specs=(P(mesh.axis_names), P(mesh.axis_names, None))
+                out_specs=(P(mesh.axis_names), P(mesh.axis_names, None)),
             )(probs, states_u, return_best, pt_max)
-    
+
         probs = jax.reshard(probs, P(None))
         states_u = jax.reshard(states_u, P(None, None))
 
@@ -160,14 +165,7 @@ def compose_and_diagonalize(
     return eigval, subspace_dim, states
 
 
-@nnx.jit(
-    static_argnames=[
-        'generator_fn',
-        'num_gen',
-        'extension',
-        'return_states'
-    ]
-)
+@nnx.jit(static_argnames=['generator_fn', 'num_gen', 'extension', 'return_states'])
 def single_sqd(
     hamiltonian: PauliSumXZ,
     generator_fn: Callable,
@@ -177,15 +175,16 @@ def single_sqd(
     pt_core: NDArray,
     extension: Optional[Callable] = None,
     carryover: Optional[tuple] = None,
-    return_states: bool = False
+    return_states: bool = False,
 ):
     gen_states = generator_fn(generators, num_gen, generator_args)
     if extension is not None:
         gen_states = extension(gen_states)
     if carryover is None:
         carryover = jnp.empty_like(pt_core, shape=(0, pt_core.shape[1]))
-    return compose_and_diagonalize(hamiltonian, gen_states, pt_core, carryover,
-                                   return_best=-1 if return_states else 0)
+    return compose_and_diagonalize(
+        hamiltonian, gen_states, pt_core, carryover, return_best=-1 if return_states else 0
+    )
 
 
 @nnx.jit(
@@ -196,7 +195,7 @@ def single_sqd(
         'num_iter',
         'extension',
         'callback',
-        'log_level'
+        'log_level',
     ]
 )
 def iterative_sqd(
@@ -212,27 +211,38 @@ def iterative_sqd(
     extension: Optional[Callable] = None,
     init: Optional[tuple] = None,
     callback: Optional[Callable] = None,
-    log_level: int = logging.INFO
+    log_level: int = logging.INFO,
 ):
     def cond_fn(val):
         iteration, (energies, _) = val[:2]
-        not_converged = (energies.at[iteration - 2].get(mode='fill', wrap_negative_indices=False,
-                                                        fill_value=jnp.inf)
-                         - energies.at[iteration - 1].get(mode='fill', wrap_negative_indices=False,
-                                                          fill_value=-jnp.inf)) > tol
+        not_converged = (
+            energies.at[iteration - 2].get(
+                mode='fill', wrap_negative_indices=False, fill_value=jnp.inf
+            )
+            - energies.at[iteration - 1].get(
+                mode='fill', wrap_negative_indices=False, fill_value=-jnp.inf
+            )
+        ) > tol
         return jnp.logical_and(iteration < num_iter, not_converged)
 
     def run_and_record(_iteration, _history, _carryover, _generators, return_states=True):
         gen_states = generator_fn(_generators, num_gen, generator_args)
         if extension is not None:
             gen_states = extension(gen_states)
-        result = compose_and_diagonalize(hamiltonian, gen_states, pt_core, _carryover,
-                                         return_best=_carryover.shape[0] if return_states else 0)
+        result = compose_and_diagonalize(
+            hamiltonian,
+            gen_states,
+            pt_core,
+            _carryover,
+            return_best=_carryover.shape[0] if return_states else 0,
+        )
         eigval, subspace_dim = result[:2]
         if log_level <= logging.INFO:
             jax.debug.print('Iteration {}: energy {}', _iteration, eigval)
-        _history = (_history[0].at[_iteration].set(eigval),
-                    _history[1].at[_iteration].set(subspace_dim))
+        _history = (
+            _history[0].at[_iteration].set(eigval),
+            _history[1].at[_iteration].set(subspace_dim),
+        )
 
         if return_states and callback is not None:
             io_callback(callback, None, _iteration, result, _history, _generators)
@@ -240,7 +250,7 @@ def iterative_sqd(
         if return_states:
             return _history, result[2]
         return _history
-        
+
     def body_fn(val):
         _iteration, _history, _carryover, _generators = val
         _history, _carryover = run_and_record(_iteration, _history, _carryover, _generators)
@@ -256,13 +266,18 @@ def iterative_sqd(
     iteration, history, selected_states, generators = nnx.while_loop(cond_fn, body_fn, init)
 
     if log_level <= logging.INFO:
-        jax.debug.print('Converged: {} == {} or {} - {} <= {}',
-                        iteration, num_iter,
-                        history[0].at[iteration - 2].get(mode='fill', wrap_negative_indices=False,
-                                                         fill_value=jnp.inf),
-                        history[0].at[iteration - 1].get(mode='fill', wrap_negative_indices=False,
-                                                         fill_value=-jnp.inf),
-                        tol)
+        jax.debug.print(
+            'Converged: {} == {} or {} - {} <= {}',
+            iteration,
+            num_iter,
+            history[0]
+            .at[iteration - 2]
+            .get(mode='fill', wrap_negative_indices=False, fill_value=jnp.inf),
+            history[0]
+            .at[iteration - 1]
+            .get(mode='fill', wrap_negative_indices=False, fill_value=-jnp.inf),
+            tol,
+        )
 
     history = run_and_record(iteration, history, selected_states, generators, return_states=False)
     return iteration + 1, history

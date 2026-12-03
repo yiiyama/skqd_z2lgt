@@ -1,4 +1,5 @@
 """NumPy/CuPy dispatch proxy (same pattern as lp_ipeps.backend in the dissipative project)."""
+
 from __future__ import annotations
 
 import numpy as _numpy
@@ -36,6 +37,7 @@ class ArrayBackend:
                 try:
                     # Route tensordot/einsum through cuTENSOR when it is installed
                     from cupy._core import _accelerator
+
                     _accelerator.set_routine_accelerators(['cutensor', 'cub'])
                     _accelerator.set_reduction_accelerators(['cub'])
                 except Exception:  # pylint: disable=broad-except
@@ -78,8 +80,13 @@ class ArrayBackend:
         if self.name == "cupy":
             free, total = self._module.cuda.runtime.memGetInfo()
             used_pool = self._module.get_default_memory_pool().used_bytes()
-            return {"backend": self.name, "device": self.device, "free": int(free),
-                    "total": int(total), "pool_used": int(used_pool)}
+            return {
+                "backend": self.name,
+                "device": self.device,
+                "free": int(free),
+                "total": int(total),
+                "pool_used": int(used_pool),
+            }
         return {"backend": self.name, "device": None, "free": 0, "total": 0, "pool_used": 0}
 
 

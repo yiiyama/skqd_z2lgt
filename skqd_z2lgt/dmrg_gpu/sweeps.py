@@ -10,11 +10,11 @@ Each parameter is a per-sweep list; a list shorter than ``nsweeps`` repeats its 
 
 where the last row repeats for the remaining sweeps.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field, fields
 from typing import Any, Optional
-
 
 PARAMETERS = {
     'maxdim': int,
@@ -29,6 +29,7 @@ PARAMETERS = {
 @dataclass
 class SweepParameters:
     """Parameters of a single sweep."""
+
     maxdim: int
     mindim: int
     cutoff: float
@@ -50,11 +51,12 @@ class Sweeps:
         krylovdim: Lanczos Krylov-space dimension of the local eigensolver.
         maxiter: Lanczos restarts of the local eigensolver.
     """
+
     nsweeps: int
     maxdim: list[int] = field(default_factory=lambda: [256])
     mindim: list[int] = field(default_factory=lambda: [1])
-    cutoff: list[float] = field(default_factory=lambda: [1.e-10])
-    noise: list[float] = field(default_factory=lambda: [0.])
+    cutoff: list[float] = field(default_factory=lambda: [1.0e-10])
+    noise: list[float] = field(default_factory=lambda: [0.0])
     krylovdim: list[int] = field(default_factory=lambda: [20])
     maxiter: list[int] = field(default_factory=lambda: [2])
 
@@ -75,8 +77,7 @@ class Sweeps:
     def __getitem__(self, isweep: int) -> SweepParameters:
         if not 0 <= isweep < self.nsweeps:
             raise IndexError(isweep)
-        return SweepParameters(**{name: _entry(getattr(self, name), isweep)
-                                  for name in PARAMETERS})
+        return SweepParameters(**{name: _entry(getattr(self, name), isweep) for name in PARAMETERS})
 
     def __iter__(self):
         return (self[isweep] for isweep in range(self.nsweeps))
@@ -84,8 +85,11 @@ class Sweeps:
     @classmethod
     def from_table(cls, table: str, nsweeps: Optional[int] = None, **defaults) -> 'Sweeps':
         """Build from a whitespace-separated table with a header row of parameter names."""
-        rows = [line.split() for line in table.strip().splitlines()
-                if line.strip() and not line.strip().startswith('#')]
+        rows = [
+            line.split()
+            for line in table.strip().splitlines()
+            if line.strip() and not line.strip().startswith('#')
+        ]
         header, rows = rows[0], rows[1:]
         if unknown := set(header) - set(PARAMETERS):
             raise ValueError(f'Unknown sweep parameter(s) {unknown}')
@@ -117,8 +121,9 @@ class Sweeps:
     def __str__(self) -> str:
         lines = ['sweep ' + ' '.join(f'{name:>9}' for name in PARAMETERS)]
         for isweep, params in enumerate(self):
-            lines.append(f'{isweep:5d} ' + ' '.join(f'{getattr(params, name):>9.3g}'
-                                                     for name in PARAMETERS))
+            lines.append(
+                f'{isweep:5d} ' + ' '.join(f'{getattr(params, name):>9.3g}' for name in PARAMETERS)
+            )
         return '\n'.join(lines)
 
 

@@ -1,9 +1,11 @@
 """Yet another set of Hv-op and Uv-op makers."""
+
 from typing import Optional
-import numpy as np
+
 import jax
 import jax.numpy as jnp
-from jax.sharding import NamedSharding, PartitionSpec, AxisType
+import numpy as np
+from jax.sharding import AxisType, NamedSharding, PartitionSpec
 from qiskit.quantum_info import SparsePauliOp
 
 
@@ -11,7 +13,7 @@ def get_coeffs(hamiltonian: SparsePauliOp):
     """Extract the Z, ZZ, and X term coefficients from a TFIM Hamiltonian."""
     z_coeffs = {}
     zz_coeffs = {}
-    x_coeff = 0.
+    x_coeff = 0.0
 
     # We know coeffs are all real
     for pauli, coeff in zip(hamiltonian.paulis, hamiltonian.coeffs.real):
@@ -46,7 +48,7 @@ def get_shape_and_shardings(vec: jax.Array, qubit_partitioning: tuple[int, ...])
     partitions = ()
     ipart = 0
     for nq in qubit_partitioning:
-        partitions += (in_spec[ipart:ipart + nq],)
+        partitions += (in_spec[ipart : ipart + nq],)
         ipart += nq
         if ipart >= len(in_spec):
             break
@@ -68,7 +70,7 @@ def make_apply_h_from_coeffs(
     z_coeffs: dict[int, float],
     zz_coeffs: dict[tuple[int, int], float],
     x_coeff: Optional[float] = None,
-    axis_type: AxisType = AxisType.Auto
+    axis_type: AxisType = AxisType.Auto,
 ):
     def make_apply_z(qubit, coeff):
         def apply_z(vec):
@@ -82,7 +84,7 @@ def make_apply_h_from_coeffs(
             op = jnp.array([coeff, -coeff]).reshape((1, 2, 1))
             vec = jnp.reshape(vec, shape, out_sharding=tmp_sharding)
             vec *= op
-            vec = jnp.reshape(vec, (2 ** nq,), out_sharding=out_sharding)
+            vec = jnp.reshape(vec, (2**nq,), out_sharding=out_sharding)
             return vec
 
         return apply_z
@@ -99,7 +101,7 @@ def make_apply_h_from_coeffs(
             op = jnp.array([[coeff, -coeff], [-coeff, coeff]]).reshape((1, 2, 1, 2, 1))
             vec = jnp.reshape(vec, shape, out_sharding=tmp_sharding)
             vec *= op
-            vec = jnp.reshape(vec, (2 ** nq,), out_sharding=out_sharding)
+            vec = jnp.reshape(vec, (2**nq,), out_sharding=out_sharding)
             return vec
 
         return apply_zz
@@ -115,7 +117,7 @@ def make_apply_h_from_coeffs(
 
             vec = jnp.reshape(vec, shape, out_sharding=tmp_sharding)
             vec = jnp.flip(vec, axis=1)
-            vec = jnp.reshape(vec, (2 ** nq,), out_sharding=out_sharding)
+            vec = jnp.reshape(vec, (2**nq,), out_sharding=out_sharding)
             return vec
 
         return apply_x
@@ -157,11 +159,11 @@ def make_apply_u(hamiltonian, axis_type=AxisType.Auto):
                 shape = tuple(2 ** np.array(qpart))
                 out_sharding, tmp_sharding = None, None
 
-            exponent = -1.j * coeff * dt
+            exponent = -1.0j * coeff * dt
             op = jnp.exp(jnp.array([exponent, -exponent])).reshape((1, 2, 1))
             vec = jnp.reshape(vec, shape, out_sharding=tmp_sharding)
             vec *= op
-            return jnp.reshape(vec, (2 ** nq,), out_sharding=out_sharding)
+            return jnp.reshape(vec, (2**nq,), out_sharding=out_sharding)
 
         return apply_rz
 
@@ -175,12 +177,12 @@ def make_apply_u(hamiltonian, axis_type=AxisType.Auto):
                 shape = tuple(2 ** np.array(qpart))
                 out_sharding, tmp_sharding = None, None
 
-            exponent = -1.j * coeff * dt
+            exponent = -1.0j * coeff * dt
             op = jnp.exp(jnp.array([[exponent, -exponent], [-exponent, exponent]]))
             op = op.reshape((1, 2, 1, 2, 1))
             vec = jnp.reshape(vec, shape, out_sharding=tmp_sharding)
             vec *= op
-            return jnp.reshape(vec, (2 ** nq,), out_sharding=out_sharding)
+            return jnp.reshape(vec, (2**nq,), out_sharding=out_sharding)
 
         return apply_rzz
 
@@ -196,10 +198,10 @@ def make_apply_u(hamiltonian, axis_type=AxisType.Auto):
 
             angle = coeff * dt
             op_d = jnp.cos(angle)
-            op_n = -1.j * jnp.sin(angle)
+            op_n = -1.0j * jnp.sin(angle)
             vec = jnp.reshape(vec, shape, out_sharding=tmp_sharding)
             vec = vec * op_d + jnp.flip(vec, axis=1) * op_n
-            return jnp.reshape(vec, (2 ** nq,), out_sharding=out_sharding)
+            return jnp.reshape(vec, (2**nq,), out_sharding=out_sharding)
 
         return apply_rx
 

@@ -1,22 +1,22 @@
 """Compose the Krylov circuits and run the quantum runtime sampler."""
-import os
+
 import logging
 from typing import Optional
+
 from qiskit.circuit import QuantumCircuit
 from qiskit.transpiler import Target
 from qiskit_ibm_runtime import QiskitRuntimeService
 from qiskit_ibm_runtime.executor_sampler import Sampler
-from skqd_z2lgt.circuits import make_step_circuits, compose_trotter_circuits
-from skqd_z2lgt.utils import minimum_weight_link_state
-from skqd_z2lgt.orchestration.parameters import Parameters
-from skqd_z2lgt.orchestration.io import save_raw
+
+from skqd_z2lgt.circuits import compose_trotter_circuits, make_step_circuits
 from skqd_z2lgt.orchestration.common import make_lattice
+from skqd_z2lgt.orchestration.io import save_raw
+from skqd_z2lgt.orchestration.parameters import Parameters
+from skqd_z2lgt.utils import minimum_weight_link_state
 
 
 def get_trotter_circuits(
-    parameters: Parameters,
-    target: Target,
-    logger: Optional[logging.Logger] = None
+    parameters: Parameters, target: Target, logger: Optional[logging.Logger] = None
 ) -> tuple[list[int], list[QuantumCircuit], list[QuantumCircuit]]:
     """Compose full Trotter simulation circuits.
 
@@ -39,23 +39,30 @@ def get_trotter_circuits(
     if lattice.layout is not None:
         parameters.circuit.layout = lattice.layout
 
-    initial_state = minimum_weight_link_state(parameters.lgt.charged_vertices,
-                                              parameters.lgt.charged_plaquettes, lattice)
+    initial_state = minimum_weight_link_state(
+        parameters.lgt.charged_vertices, parameters.lgt.charged_plaquettes, lattice
+    )
 
     steps = parameters.circuit.sampled_steps
     all_circuits = {}
     for idt, dt in enumerate(parameters.circuit.dts):
         snippets, layout = make_step_circuits(
-            lattice, parameters.lgt.plaquette_energy, dt, target, initial_state=initial_state,
+            lattice,
+            parameters.lgt.plaquette_energy,
+            dt,
+            target,
+            initial_state=initial_state,
             layout=parameters.circuit.layout,
-            optimization_level=parameters.circuit.optimization_level
+            optimization_level=parameters.circuit.optimization_level,
         )
-        circuits = compose_trotter_circuits(snippets[0], snippets[1], snippets[3], snippets[5],
-                                            steps)
+        circuits = compose_trotter_circuits(
+            snippets[0], snippets[1], snippets[3], snippets[5], steps
+        )
         all_circuits |= {('exp', idt, s): c for s, c in zip(steps, circuits)}
-        circuits = compose_trotter_circuits(snippets[0], snippets[2], snippets[4], snippets[5],
-                                            steps)
-        all_circuits |= {('ref', idt, s): c for s, c in zip(steps, circuits)} 
+        circuits = compose_trotter_circuits(
+            snippets[0], snippets[2], snippets[4], snippets[5], steps
+        )
+        all_circuits |= {('ref', idt, s): c for s, c in zip(steps, circuits)}
     return layout, all_circuits
 
 
@@ -65,7 +72,7 @@ def submit_sampler_job(
     etype: str,
     idt: int,
     step: int,
-    run_name: Optional[str] = None
+    run_name: Optional[str] = None,
 ) -> str:
     job_tags = [f'{etype}_dt{idt}_k{step}']
     if run_name:
@@ -82,7 +89,7 @@ def retrieve_samples(
     etype: str,
     idt: int,
     step: int,
-    service: Optional[QiskitRuntimeService] = None
+    service: Optional[QiskitRuntimeService] = None,
 ):
     if service is None:
         service = QiskitRuntimeService()

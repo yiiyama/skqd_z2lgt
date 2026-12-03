@@ -1,5 +1,7 @@
 """Compute the area of contiguous plaquettes."""
+
 from typing import Optional
+
 import jax
 import jax.numpy as jnp
 
@@ -7,7 +9,7 @@ import jax.numpy as jnp
 @jax.jit
 def make_clusters(amat: jax.Array, seeds: jax.Array, states: Optional[jax.Array] = None):
     """Identify clusters of plaquettes including the given seeds in each plaquette configuration.
-    
+
     Args:
         amat: Adjacency matrix. Little endian ordering.
         seeds: Initial n-hot vector representing the seed plaquette(s). Little endian.
@@ -19,7 +21,7 @@ def make_clusters(amat: jax.Array, seeds: jax.Array, states: Optional[jax.Array]
     """
     nbit = amat.shape[0]
     if states is None:
-        states = jnp.arange(2 ** nbit)
+        states = jnp.arange(2**nbit)
 
     if amat.ndim == 2:
         # If amat is given as a binary matrix, convert to a list of integers.
@@ -31,28 +33,26 @@ def make_clusters(amat: jax.Array, seeds: jax.Array, states: Optional[jax.Array]
     def grow_clusters(val):
         clusters, visited = val
         clusters |= jnp.sum(
-            (clusters[:, None] & amat != 0).astype(clusters.dtype) << jnp.arange(nbit),
-            axis=1
+            (clusters[:, None] & amat != 0).astype(clusters.dtype) << jnp.arange(nbit), axis=1
         )
         clusters &= states
         # visited flags can be a scalar or a vector (one flag per state)
         visited |= jnp.sum(
-            (visited[..., None] & amat != 0).astype(clusters.dtype) << jnp.arange(nbit),
-            axis=-1
+            (visited[..., None] & amat != 0).astype(clusters.dtype) << jnp.arange(nbit), axis=-1
         )
         return clusters, visited
 
     return jax.lax.while_loop(
-        lambda val: jnp.any(jnp.logical_and(val[1] != 0, val[1] != 2 ** nbit - 1)),
+        lambda val: jnp.any(jnp.logical_and(val[1] != 0, val[1] != 2**nbit - 1)),
         grow_clusters,
-        (states & seeds, seeds)
+        (states & seeds, seeds),
     )[0]
 
 
 @jax.jit
 def compute_areas(amat: jax.Array, seeds: jax.Array, states: Optional[jax.Array] = None):
     """Compute the number of plaquettes connected to the initial list for given configurations.
-    
+
     Args:
         amat: Adjacency matrix. Little endian ordering.
         seeds: Initial n-hot vector representing the seed plaquette(s). Little endian.
@@ -68,13 +68,10 @@ def compute_areas(amat: jax.Array, seeds: jax.Array, states: Optional[jax.Array]
 
 @jax.jit
 def count_windings(
-    amat: jax.Array,
-    peripheries: jax.Array,
-    seed: int,
-    states: Optional[jax.Array] = None
+    amat: jax.Array, peripheries: jax.Array, seed: int, states: Optional[jax.Array] = None
 ):
     """Compute the winding numbers around a seed.
-    
+
     Args:
         amat: Adjacency matrix. Little endian ordering.
         peripheries: N-hot vector representing plaquettes at the periphery of the lattice. Little
@@ -92,7 +89,7 @@ def count_windings(
     if peripheries.ndim == 1:
         peripheries = _convert_le_array_to_be_int(peripheries)
     if states is None:
-        states = jnp.arange(2 ** nbit)
+        states = jnp.arange(2**nbit)
 
     def add_winds(val):
         windings, seeds, _states = val
@@ -101,7 +98,7 @@ def count_windings(
         windings += cluster_exists
         neighbors = jnp.sum(
             (clusters[:, None] & amat[None, :] != 0).astype(clusters.dtype) << jnp.arange(nbit),
-            axis=1
+            axis=1,
         )
         neighbors &= ~clusters
         neighbors |= (1 - cluster_exists) * seeds
@@ -116,13 +113,13 @@ def count_windings(
     return jax.lax.while_loop(
         lambda val: jnp.any(val[1]),
         add_winds,
-        (jnp.zeros_like(states), jnp.full_like(states, 1 << seed), states)
+        (jnp.zeros_like(states), jnp.full_like(states, 1 << seed), states),
     )[0]
 
 
 def _convert_le_array_to_be_int(arr: jax.Array, npmod=jnp):
     """Convert the binary matrix into a 1D array of integers.
-    
+
     The array is still little endian along axis 0 but the integers are big-endian.
     """
     return npmod.sum(arr * (1 << npmod.arange(arr.shape[-1])), axis=-1)

@@ -1,19 +1,16 @@
 """Functions for analyzing sharded one-dimensional data."""
-from functools import partial
+
 from typing import Optional
+
 import jax
 import jax.numpy as jnp
 from jax.sharding import PartitionSpec as P
 
 
 @jax.jit
-def histogram(
-    data: jax.Array,
-    bins: jax.Array,
-    mask: Optional[jax.Array] = None
-):
+def histogram(data: jax.Array, bins: jax.Array, mask: Optional[jax.Array] = None):
     """Make a histogram of a 1D (possibly sharded) array.
-    
+
     Args:
         data: 1D array of shape (n,), with any sharding.
         bins: Bin edges of shape (m + 1,).
@@ -47,7 +44,7 @@ def gaussian_kde(
     num_point: int,
     scale: str = 'linear',
     mask: Optional[jax.Array] = None,
-    batch_size: int = 16
+    batch_size: int = 16,
 ):
     """Return a Gaussian kernel density estimator of a 1D (possibly sharded) array.
 
@@ -79,8 +76,8 @@ def gaussian_kde(
         dmax = jnp.max(jnp.where(mask, data, -jnp.inf))
         mean = jnp.sum(data * mask) / n
         std = jnp.sqrt(jnp.sum(jnp.square(data - mean) * mask) / (n - 1))
-        
-    bandwidth = std * n ** (-1. / 5.)
+
+    bandwidth = std * n ** (-1.0 / 5.0)
 
     def eval_point(x):
         z = (x - data) / bandwidth
@@ -95,5 +92,5 @@ def gaussian_kde(
     else:
         raise ValueError('Invalid scale name')
     kernel_sum = jax.lax.map(eval_point, points, batch_size=min(batch_size, num_point))
-    density = kernel_sum / (n * bandwidth * jnp.sqrt(2. * jnp.pi))
+    density = kernel_sum / (n * bandwidth * jnp.sqrt(2.0 * jnp.pi))
     return points, density

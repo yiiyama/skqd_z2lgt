@@ -1,20 +1,21 @@
 """Functions for minimum-distance correction of observed link bitstrings."""
+
 from concurrent.futures import ProcessPoolExecutor
 from typing import Optional
+
 import numpy as np
-from scipy.sparse import csc_matrix
-from pymatching import Matching
-from qiskit.primitives import BitArray
+from heavyhex_qft.plaquette_dual import PlaquetteDual
 from heavyhex_qft.triangular_z2 import TriangularZ2Lattice
 from heavyhex_qft.utils import as_bitarray
-from heavyhex_qft.plaquette_dual import PlaquetteDual
+from pymatching import Matching
+from qiskit.primitives import BitArray
+from scipy.sparse import csc_matrix
+
 from skqd_z2lgt.utils import read_bits
 
 
 def correct_link_state(
-    link_state: np.ndarray,
-    dual_lattice: TriangularZ2Lattice,
-    matching: Optional[Matching] = None
+    link_state: np.ndarray, dual_lattice: TriangularZ2Lattice, matching: Optional[Matching] = None
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     lattice = dual_lattice.primal
     if not matching:
@@ -57,10 +58,7 @@ def _decode(link_state, dual_lattice, matching, magnetic_mask):
 
 
 def decode_all(
-    bit_array: BitArray,
-    dual_lattice: PlaquetteDual,
-    shuffle: bool = False,
-    batch_size: int = 0
+    bit_array: BitArray, dual_lattice: PlaquetteDual, shuffle: bool = False, batch_size: int = 0
 ) -> tuple[np.ndarray, np.ndarray]:
     """Convert the counts dict to input data for correction learning."""
     array = bit_array.array
@@ -81,10 +79,7 @@ def decode_all(
 
         nact = dual_lattice.primal.num_active_plaquettes
         nsyn = dual_lattice.primal.num_vertices + (dual_lattice.num_plaquettes - nact)
-        out = (
-            np.empty((shots, nsyn), dtype=np.uint8),
-            np.empty((shots, nact), dtype=np.uint8)
-        )
+        out = (np.empty((shots, nsyn), dtype=np.uint8), np.empty((shots, nact), dtype=np.uint8))
 
         for start, end, fut in futures:
             batch_out = fut.result()
@@ -110,7 +105,7 @@ def _decode_batch(batch_array, num_bits, dual_lattice):
 
     out = (
         np.empty((batch_array.shape[0], lattice.num_vertices + nmag), dtype=np.uint8),
-        np.empty((batch_array.shape[0], len(active_idx)), dtype=np.uint8)
+        np.empty((batch_array.shape[0], len(active_idx)), dtype=np.uint8),
     )
 
     matching = Matching(csc_matrix(lattice.vl_matrix))

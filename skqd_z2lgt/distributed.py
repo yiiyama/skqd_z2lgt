@@ -1,12 +1,14 @@
 """Subroutines to set up multi-GPU / multi-host mesh and shardings."""
+
+import logging
 import os
 import string
-import logging
-import numpy as np
+
 import h5py
 import jax
-from jax.sharding import AxisType, PartitionSpec, Mesh, NamedSharding
+import numpy as np
 from jax.experimental.mesh_utils import create_hybrid_device_mesh
+from jax.sharding import AxisType, Mesh, NamedSharding, PartitionSpec
 
 LOG = logging.getLogger(__name__)
 
@@ -23,7 +25,7 @@ def distributed_initialize(mpi: bool | str = False, gpus: str | list[int] | None
     """Call distributed.initialize() or set CUDA_VISIBLE_DEVICES."""
     if mpi:
         from mpi4py import MPI
-      
+
         if mpi == 'local':
             comm = MPI.COMM_WORLD
             # Split the communicator by shared memory / node
@@ -39,15 +41,20 @@ def distributed_initialize(mpi: bool | str = False, gpus: str | list[int] | None
                 # We assume one process per GPU is created
                 local_device_ids = [local_rank]
             LOG.info('Process %d uses GPU %d', jax.process_index(), local_device_ids[0])
-            jax.distributed.initialize('localhost:10000', comm.Get_size(), comm.Get_rank(),
-                                       local_device_ids=local_device_ids)
+            jax.distributed.initialize(
+                'localhost:10000',
+                comm.Get_size(),
+                comm.Get_rank(),
+                local_device_ids=local_device_ids,
+            )
         else:
-            jax.distributed.initialize(cluster_detection_method="mpi4py",
-                                       local_device_ids=parse_gpus(gpus, astype=list))
-        
+            jax.distributed.initialize(
+                cluster_detection_method="mpi4py", local_device_ids=parse_gpus(gpus, astype=list)
+            )
+
         if jax.process_index() == 0:
             LOG.info('All device slices: %s', [d.slice_index for d in jax.devices()])
-    
+
     elif gpus:
         LOG.info('Parallelizing over %s', gpus)
         os.environ['CUDA_VISIBLE_DEVICES'] = parse_gpus(gpus)
@@ -61,7 +68,7 @@ def direct_sharding(mpi: bool | str = False, gpus: str | list = None, set_mesh: 
         return None
 
     axis_names = ('x', 'y')
-    
+
     if mpi:
         unique_slices = set(getattr(d, 'slice_index', 0) for d in jax.devices())
         num_slices = len(unique_slices)
@@ -69,16 +76,19 @@ def direct_sharding(mpi: bool | str = False, gpus: str | list = None, set_mesh: 
         inner_mesh_shape = (1, ndev_per_slice)
         outer_mesh_shape = (num_slices, 1)
         if jax.process_index() == 0:
-            LOG.info('Inner mesh shape: %s, outer mesh shape: %s',
-                     inner_mesh_shape, outer_mesh_shape)
-        mesh = Mesh(create_hybrid_device_mesh(inner_mesh_shape, outer_mesh_shape),
-                    axis_names=axis_names, axis_types=(AxisType.Explicit,) * 2)
+            LOG.info(
+                'Inner mesh shape: %s, outer mesh shape: %s', inner_mesh_shape, outer_mesh_shape
+            )
+        mesh = Mesh(
+            create_hybrid_device_mesh(inner_mesh_shape, outer_mesh_shape),
+            axis_names=axis_names,
+            axis_types=(AxisType.Explicit,) * 2,
+        )
     else:
         mesh = jax.make_mesh((ndev, 1), axis_names, axis_types=(AxisType.Explicit,) * 2)
     if set_mesh:
         jax.set_mesh(mesh)
     return NamedSharding(mesh, PartitionSpec(axis_names))
-
 
 
 def qubit_sharding(mpi: bool | str = False, gpus: str | list = None, set_mesh: bool = True):
@@ -87,9 +97,9 @@ def qubit_sharding(mpi: bool | str = False, gpus: str | list = None, set_mesh: b
 
     if (ndev := jax.device_count()) == 1:
         return None
-    
+
     nax = np.log2(ndev).astype(int)
-    if 2 ** nax != ndev:
+    if 2**nax != ndev:
         raise ValueError('Invalid ndev')
     axis_names = tuple(string.ascii_lowercase[:nax])
     if mpi:
@@ -97,15 +107,19 @@ def qubit_sharding(mpi: bool | str = False, gpus: str | list = None, set_mesh: b
         num_slices = len(unique_slices)
         ndev_per_slice = ndev // num_slices
         nax_per_slice = np.log2(ndev_per_slice).astype(int)
-        if 2 ** nax_per_slice != ndev_per_slice:
+        if 2**nax_per_slice != ndev_per_slice:
             raise ValueError('Invalid ndev_per_slice')
         inner_mesh_shape = (1,) * (nax - nax_per_slice) + (2,) * nax_per_slice
         outer_mesh_shape = (2,) * (nax - nax_per_slice) + (1,) * nax_per_slice
         if jax.process_index() == 0:
-            LOG.info('Inner mesh shape: %s, outer mesh shape: %s',
-                     inner_mesh_shape, outer_mesh_shape)
-        mesh = Mesh(create_hybrid_device_mesh(inner_mesh_shape, outer_mesh_shape),
-                    axis_names=axis_names, axis_types=(AxisType.Explicit,) * nax)
+            LOG.info(
+                'Inner mesh shape: %s, outer mesh shape: %s', inner_mesh_shape, outer_mesh_shape
+            )
+        mesh = Mesh(
+            create_hybrid_device_mesh(inner_mesh_shape, outer_mesh_shape),
+            axis_names=axis_names,
+            axis_types=(AxisType.Explicit,) * nax,
+        )
     else:
         mesh = jax.make_mesh((2,) * nax, axis_names, axis_types=(AxisType.Explicit,) * nax)
     if set_mesh:
@@ -114,12 +128,10 @@ def qubit_sharding(mpi: bool | str = False, gpus: str | list = None, set_mesh: b
 
 
 def save_multiprocess_array(
-    out_path: str,
-    dataset_name: str,
-    array: jax.Array,
-    outer_index: tuple[int, ...] = ()
+    out_path: str, dataset_name: str, array: jax.Array, outer_index: tuple[int, ...] = ()
 ):
     from mpi4py import MPI
+
     comm = MPI.COMM_WORLD
 
     if (proc_id := jax.process_index()) != 0:

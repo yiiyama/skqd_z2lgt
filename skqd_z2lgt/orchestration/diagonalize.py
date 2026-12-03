@@ -1,35 +1,38 @@
 # pylint: disable=no-member
 """SKQD with configuration recovery."""
+
 import logging
 import math
 from typing import Optional
-import numpy as np
+
 import jax
 import jax.numpy as jnp
+import numpy as np
 from flax import nnx
 from rqutils.paulis.symplectic import PauliSumXZ
-from skqd_z2lgt.truncation_sqd import (
-    ProductStateSampler,
-    make_pt_core,
-    generate_recovery,
-    generate_random,
-    iterative_sqd,
-    single_sqd
+
+from skqd_z2lgt.orchestration.common import make_dual_lattice, make_lattice
+from skqd_z2lgt.orchestration.io import (
+    initialize_skqd_snapshot,
+    load_reco,
+    load_skqd_snapshot,
+    save_skqd_eigvec,
+    save_skqd_result,
+    save_skqd_snapshot,
 )
+from skqd_z2lgt.orchestration.parameters import Parameters
+from skqd_z2lgt.orchestration.train_generator import load_model, new_model
 from skqd_z2lgt.recovery.crbm import ConditionalRBM
 from skqd_z2lgt.recovery.extensions import vertical_reflection
-from skqd_z2lgt.orchestration.common import make_lattice
-from skqd_z2lgt.orchestration.parameters import Parameters
-from skqd_z2lgt.orchestration.common import make_dual_lattice
-from skqd_z2lgt.orchestration.io import (
-    load_reco,
-    save_skqd_result,
-    save_skqd_eigvec,
-    initialize_skqd_snapshot,
-    save_skqd_snapshot,
-    load_skqd_snapshot
+from skqd_z2lgt.truncation_sqd import (
+    ProductStateSampler,
+    generate_random,
+    generate_recovery,
+    iterative_sqd,
+    make_pt_core,
+    single_sqd,
 )
-from skqd_z2lgt.orchestration.train_generator import load_model, new_model
+
 try:
     from mpi4py import MPI
 except (ImportError, RuntimeError):
@@ -87,14 +90,14 @@ def new_local_generator(parameters, idt, step):
         params = getattr(model, pname)
         params.set_value(jnp.zeros_like(params.get_value()))
     mean_activation = np.mean(plaq_ref, axis=0)
-    model.bias_v.set_value(-jnp.log(1. / mean_activation - 1.))
+    model.bias_v.set_value(-jnp.log(1.0 / mean_activation - 1.0))
     model.therm_steps = 0
     return model
 
 
 def prepare_local_generators(parameters: Parameters) -> ConditionalRBM:
     """Return stacked (as pytrees) RandomExcitation generators."""
-    
+
     crbm_models = []
     for idt in range(len(parameters.circuit.dts)):
         for step in parameters.circuit.sampled_steps:
@@ -114,7 +117,7 @@ def prepare_random_generators(parameters: Parameters) -> ProductStateSampler:
             seed_sample = parameters.crbm.seed_sample
             seed_sample += idt * len(parameters.circuit.sampled_steps) + istep
             rngs = nnx.Rngs(sample=seed_sample)
-            angle = -2. * parameters.lgt.plaquette_energy * dt
+            angle = -2.0 * parameters.lgt.plaquette_energy * dt
             sampler = ProductStateSampler(num_qubits, angle, rngs=rngs)
             generators.append(sampler)
 
@@ -135,7 +138,7 @@ def load_snapshot(parameters: Parameters, mode: str, generators: ConditionalRBM)
             save_skqd_snapshot(parameters, mode, iteration, history, carryover, counts)
         if MPI and MPI.COMM_WORLD.Get_size() != 1:
             MPI.COMM_WORLD.bcast('ready', root=0)
-        
+
     generators.rngs.sample.count.set_value(counts)
     return (iteration + 1, history, carryover)
 
@@ -144,8 +147,8 @@ def diagonalize_in_mode(
     parameters: Parameters,
     mode: str,  # 'cr', 'lo', or 'cl'
     resume: bool = False,
-    profile: Optional[str] = None,    
-    logger: Optional[logging.Logger] = None
+    profile: Optional[str] = None,
+    logger: Optional[logging.Logger] = None,
 ) -> float:
     """Project and diagonalize the Hamiltonian with CRBM or local configuration recovery."""
     logger = logger or logging.getLogger(__name__)
@@ -175,8 +178,7 @@ def diagonalize_in_mode(
     loginfo('Setting up the Hamiltonian')
     dual_lattice = make_dual_lattice(parameters)
     hamiltonian = PauliSumXZ.from_paulisum(
-        dual_lattice.make_hamiltonian(parameters.lgt.plaquette_energy),
-        add_padding=True
+        dual_lattice.make_hamiltonian(parameters.lgt.plaquette_energy), add_padding=True
     )
     loginfo('Generating the PT core (<=%d excitations)', skparams.pt_core_max)
     pt_core = make_pt_core(hamiltonian.num_qubits, skparams.pt_core_max)
@@ -187,9 +189,10 @@ def diagonalize_in_mode(
         # Potentially set up a dict with factory functions
         if fname == 'vertical_reflection':
             extension_fns.append(vertical_reflection(dual_lattice))
-    
+
     extension = None
     if extension_fns:
+
         def extension(states_p):
             for fn in extension_fns:
                 states_p = fn(states_p)
@@ -204,35 +207,57 @@ def diagonalize_in_mode(
 
     if skparams.max_iterations == 0:
         loginfo('Running single SKQD instance')
-        result = single_sqd(hamiltonian, generator_fn, generators, generator_args,
-                            skparams.num_gen, pt_core, extension=extension, carryover=carryover,
-                            return_states=True)
+        result = single_sqd(
+            hamiltonian,
+            generator_fn,
+            generators,
+            generator_args,
+            skparams.num_gen,
+            pt_core,
+            extension=extension,
+            carryover=carryover,
+            return_states=True,
+        )
         eigval, eigvec, states_u, subspace_dim = result
-        save_skqd_eigvec(parameters, mode, eigval, subspace_dim, states_u, hamiltonian.num_qubits,
-                         eigvec)
+        save_skqd_eigvec(
+            parameters, mode, eigval, subspace_dim, states_u, hamiltonian.num_qubits, eigvec
+        )
 
         loginfo('Diagonalization completed. Energy %f, subspace dim %d', eigval, subspace_dim)
         return float(eigval)
 
     def callback(iteration, result, history, gens):
-        save_skqd_snapshot(parameters, mode, iteration, history, result[2],
-                           gens.rngs.sample.count.get_value())
+        save_skqd_snapshot(
+            parameters, mode, iteration, history, result[2], gens.rngs.sample.count.get_value()
+        )
 
-    loginfo('Starting SKQD iterations. Max iterations %d, convergence tolerance %.1e',
-            skparams.max_iterations, skparams.energy_convergence)
+    loginfo(
+        'Starting SKQD iterations. Max iterations %d, convergence tolerance %.1e',
+        skparams.max_iterations,
+        skparams.energy_convergence,
+    )
 
     if carryover is None:
         init = None
     else:
         init = (niter, history, carryover)
-    
+
     if profile:
         jax.profiler.start_trace(profile)
-    niter, history = iterative_sqd(hamiltonian, generator_fn, generators, generator_args,
-                                   skparams.num_gen, pt_core, skparams.carryover,
-                                   skparams.max_iterations,
-                                   skparams.energy_convergence,
-                                   extension=extension, init=init, callback=callback)
+    niter, history = iterative_sqd(
+        hamiltonian,
+        generator_fn,
+        generators,
+        generator_args,
+        skparams.num_gen,
+        pt_core,
+        skparams.carryover,
+        skparams.max_iterations,
+        skparams.energy_convergence,
+        extension=extension,
+        init=init,
+        callback=callback,
+    )
     if profile:
         jax.profiler.stop_trace()
 
@@ -240,16 +265,24 @@ def diagonalize_in_mode(
     subspace_dims = history[1][:niter]
     save_skqd_result(parameters, mode, energies, subspace_dims)
 
-    loginfo('Diagonalization completed after %d iterations. Final energy %f, subspace dim %d',
-            niter, energies[-1], subspace_dims[-1])
+    loginfo(
+        'Diagonalization completed after %d iterations. Final energy %f, subspace dim %d',
+        niter,
+        energies[-1],
+        subspace_dims[-1],
+    )
 
     return float(energies[-1])
 
 
 def get_expected_footprint(parameters: Parameters):
     """Compute the expected device RAM usage in bytes."""
-    gen_size = (len(parameters.circuit.dts) * len(parameters.circuit.sampled_steps)
-                * parameters.runtime.shots_exp * parameters.skqd.num_gen)
+    gen_size = (
+        len(parameters.circuit.dts)
+        * len(parameters.circuit.sampled_steps)
+        * parameters.runtime.shots_exp
+        * parameters.skqd.num_gen
+    )
     for fname in parameters.skqd.extensions:
         if fname == 'vertical_reflection':
             gen_size *= 2
@@ -267,10 +300,11 @@ def get_expected_footprint(parameters: Parameters):
 
 
 if __name__ == '__main__':
+    import argparse
     import os
     import sys
     import time
-    import argparse
+
     from skqd_z2lgt.distributed import direct_sharding
     from skqd_z2lgt.orchestration.open_output import open_output
 
@@ -290,9 +324,9 @@ if __name__ == '__main__':
         level=getattr(logging, options.log_level.upper()),
         format='%(asctime)s [%(name)s] %(levelname)s: %(message)s',
         datefmt='%Y-%m-%d %H:%M:%S',
-        stream=sys.stdout
+        stream=sys.stdout,
     )
-    if (jobid := os.getenv('PBS_JOBID')):
+    if jobid := os.getenv('PBS_JOBID'):
         print(f'PBS JOBID {jobid} started at {time.asctime()}')
 
     os.environ['XLA_PYTHON_CLIENT_PREALLOCATE'] = 'false'

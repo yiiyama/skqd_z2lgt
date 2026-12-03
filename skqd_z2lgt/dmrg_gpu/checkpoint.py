@@ -6,20 +6,31 @@ problem (model, lattice, coupling, charges, ordering, sweep schedule, completed 
 written atomically (temporary file + rename), so an interrupted write never corrupts the previous
 checkpoint.
 """
+
 from __future__ import annotations
 
-from dataclasses import asdict
 import json
 import os
+from dataclasses import asdict
 from typing import Optional
+
 import numpy as np
+
 from .backend import xp
 from .dmrg import SweepRecord
-from .symmetric import Bond, SymmetricMPS, GaussLawChain
+from .symmetric import Bond, GaussLawChain, SymmetricMPS
 
 # Metadata entries that must match for a resume (the coupling may differ for a warm start)
-PROBLEM_KEYS = ('model', 'lattice', 'charged_vertices', 'charged_plaquettes', 'ordering', 'order',
-                'num_sites', 'penalty')
+PROBLEM_KEYS = (
+    'model',
+    'lattice',
+    'charged_vertices',
+    'charged_plaquettes',
+    'ordering',
+    'order',
+    'num_sites',
+    'penalty',
+)
 
 
 def save_checkpoint(path: str, meta: dict, state, history: list) -> None:
@@ -53,8 +64,9 @@ def load_checkpoint(path: str):
         tensors = [xp.asarray_dev(data[f'site_{site}']) for site in range(nsites)]
         if str(data['kind']) == 'symmetric':
             chain = GaussLawChain(data['masks'], int(data['target']))
-            bonds = [Bond(data[f'labels_{ibond}'], data[f'dims_{ibond}'])
-                     for ibond in range(nsites + 1)]
+            bonds = [
+                Bond(data[f'labels_{ibond}'], data[f'dims_{ibond}']) for ibond in range(nsites + 1)
+            ]
             state = SymmetricMPS(chain, bonds, tensors)
         else:
             state = tensors
@@ -63,8 +75,11 @@ def load_checkpoint(path: str):
 
 def check_compatible(meta: dict, expected: dict, keys=PROBLEM_KEYS) -> None:
     """Raise if a checkpoint does not describe the same problem."""
-    mismatches = {key: (meta.get(key), expected.get(key)) for key in keys
-                  if meta.get(key) != expected.get(key)}
+    mismatches = {
+        key: (meta.get(key), expected.get(key))
+        for key in keys
+        if meta.get(key) != expected.get(key)
+    }
     if mismatches:
         raise ValueError(f'Checkpoint does not match the requested problem: {mismatches}')
 
@@ -85,27 +100,45 @@ def perturb_state(state, amplitude: float, seed: int = 0):
             noise = np.zeros(tensor.shape)
             for i, s in zip(*np.nonzero(smap >= 0)):
                 r = smap[i, s]
-                noise[i, s, :left.dims[i], :right.dims[r]] = \
-                    rng.normal(size=(left.dims[i], right.dims[r]))
-            scale = float(xp.scalar(xp.linalg.norm(tensor))) / max(np.linalg.norm(noise), 1.e-300)
+                noise[i, s, : left.dims[i], : right.dims[r]] = rng.normal(
+                    size=(left.dims[i], right.dims[r])
+                )
+            scale = float(xp.scalar(xp.linalg.norm(tensor))) / max(np.linalg.norm(noise), 1.0e-300)
             tensors.append(tensor + amplitude * scale * xp.asarray_dev(noise))
-        new = SymmetricMPS(state.chain, [Bond(b.labels.copy(), b.dims.copy())
-                                         for b in state.bonds], tensors)
+        new = SymmetricMPS(
+            state.chain, [Bond(b.labels.copy(), b.dims.copy()) for b in state.bonds], tensors
+        )
         new.right_canonicalize()
         return new
     out = []
     for tensor in state:
         noise = rng.normal(size=tensor.shape)
-        scale = float(xp.scalar(xp.linalg.norm(tensor))) / max(np.linalg.norm(noise), 1.e-300)
+        scale = float(xp.scalar(xp.linalg.norm(tensor))) / max(np.linalg.norm(noise), 1.0e-300)
         out.append(tensor + amplitude * scale * xp.asarray_dev(noise))
     return out
 
 
-def problem_meta(model: str, lattice_config, plaquette_energy: float, charged_vertices,
-                 charged_plaquettes, ordering: str, order, num_sites: int, penalty: float,
-                 sweeps: Optional[dict] = None) -> dict:
-    return {'model': model, 'lattice': str(lattice_config), 'plaquette_energy': plaquette_energy,
-            'charged_vertices': list(map(int, charged_vertices)),
-            'charged_plaquettes': list(map(int, charged_plaquettes or [])),
-            'ordering': ordering, 'order': list(map(int, order)), 'num_sites': int(num_sites),
-            'penalty': float(penalty) if model == 'primal' else 0., 'sweeps': sweeps}
+def problem_meta(
+    model: str,
+    lattice_config,
+    plaquette_energy: float,
+    charged_vertices,
+    charged_plaquettes,
+    ordering: str,
+    order,
+    num_sites: int,
+    penalty: float,
+    sweeps: Optional[dict] = None,
+) -> dict:
+    return {
+        'model': model,
+        'lattice': str(lattice_config),
+        'plaquette_energy': plaquette_energy,
+        'charged_vertices': list(map(int, charged_vertices)),
+        'charged_plaquettes': list(map(int, charged_plaquettes or [])),
+        'ordering': ordering,
+        'order': list(map(int, order)),
+        'num_sites': int(num_sites),
+        'penalty': float(penalty) if model == 'primal' else 0.0,
+        'sweeps': sweeps,
+    }

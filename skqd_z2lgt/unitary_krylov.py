@@ -1,18 +1,19 @@
 """Unitary Krylov diagonalization studies."""
-import numpy as np
-from scipy.linalg import eigvalsh
+
 import jax
 import jax.numpy as jnp
-from jax.experimental.ode import odeint
+import numpy as np
 from heavyhex_qft.triangular_z2 import TriangularZ2Lattice
+from jax.experimental.ode import odeint
 from rqutils.ground_locg import ground_locg
+from scipy.linalg import eigvalsh
 
 
 def make_hvec(hamiltonian, variable=False, dtype=np.complex128):
     """Make the Hv function. Use ising_hamiltonian.make_apply_h instead."""
     nq = hamiltonian.num_qubits
-    z_arr = np.array([1., -1.], dtype=dtype)
-    zz_arr = np.array([[1., -1.], [-1., 1.]], dtype=dtype)
+    z_arr = np.array([1.0, -1.0], dtype=dtype)
+    zz_arr = np.array([[1.0, -1.0], [-1.0, 1.0]], dtype=dtype)
     shape_template = [1] * nq
 
     def hvec(state, plaquette_energy=None):
@@ -40,7 +41,7 @@ def make_hvec(hamiltonian, variable=False, dtype=np.complex128):
                 else:
                     result += coeff * state[index]
 
-        return result.reshape(shape_extra + (2 ** nq,))
+        return result.reshape(shape_extra + (2**nq,))
 
     if variable:
         hvec = jax.jit(hvec)
@@ -54,8 +55,8 @@ def make_trotter_uvec(hamiltonian, delta_t):
     """Make the Uv function. Use ising_hamiltonian.make_apply_u instead."""
     # exp(-iHΔt)x
     nq = hamiltonian.num_qubits
-    z_arr = np.array([1., -1.], dtype=np.complex128)
-    zz_arr = np.array([[1., -1.], [-1., 1.]], dtype=np.complex128)
+    z_arr = np.array([1.0, -1.0], dtype=np.complex128)
+    zz_arr = np.array([[1.0, -1.0], [-1.0, 1.0]], dtype=np.complex128)
     shape_template = [1] * nq
 
     @jax.jit
@@ -84,8 +85,8 @@ def make_trotter_uvec(hamiltonian, delta_t):
             if xs.shape[0] == 1:
                 rx_mat = np.array(
                     [
-                        [np.cos(coeff * delta_t), -1.j * np.sin(coeff * delta_t)],
-                        [-1.j * np.sin(coeff * delta_t), np.cos(coeff * delta_t)]
+                        [np.cos(coeff * delta_t), -1.0j * np.sin(coeff * delta_t)],
+                        [-1.0j * np.sin(coeff * delta_t), np.cos(coeff * delta_t)],
                     ]
                 )
                 result = jnp.moveaxis(jnp.tensordot(rx_mat, result, ([1], [xs[0]])), 0, xs[0])
@@ -100,8 +101,8 @@ def make_trotter_uvec(hamiltonian, delta_t):
 @jax.jit(static_argnums=[0, 1])
 def integrate(hvec, nplaq, tpoints, psi0=None):
     if psi0 is None:
-        psi0 = jax.nn.one_hot(0, 2 ** nplaq, dtype=np.complex128)
-    return odeint(lambda state, _: -1.j * hvec(state), psi0, tpoints, rtol=1.e-10, atol=1.e-10)
+        psi0 = jax.nn.one_hot(0, 2**nplaq, dtype=np.complex128)
+    return odeint(lambda state, _: -1.0j * hvec(state), psi0, tpoints, rtol=1.0e-10, atol=1.0e-10)
 
 
 @jax.jit(static_argnums=[0, 1, 2, 3, 4])
@@ -114,7 +115,7 @@ def simulate(
     psi0=None,
 ):
     if psi0 is None:
-        psi0 = jax.nn.one_hot(0, 2 ** nplaq, dtype=np.complex128)
+        psi0 = jax.nn.one_hot(0, 2**nplaq, dtype=np.complex128)
 
     def f(carry, _):
         y = carry
@@ -135,12 +136,11 @@ def simulate(
     return jnp.concatenate(psi_list, axis=0)
 
 
-
 @jax.jit(static_argnums=[0, 1, 2, 3])
 def sample(trotter_uvec, nplaq, num_steps, shots, psi0=None):
     state = psi0
     if state is None:
-        state = jax.nn.one_hot(0, 2 ** nplaq, dtype=np.complex128)
+        state = jax.nn.one_hot(0, 2**nplaq, dtype=np.complex128)
 
     for _ in range(num_steps):
         state = trotter_uvec(state)
@@ -159,14 +159,14 @@ def exact_diag(config, plaquette_energy):
 
     @jax.jit
     def compute():
-        eigval, eigvec, _ = ground_locg(hvec, 0, vspace=(2 ** nplaq, np.float64))
+        eigval, eigvec, _ = ground_locg(hvec, 0, vspace=(2**nplaq, np.float64))
         return eigval, eigvec
 
     return compute()
 
 
 def compute_gen_eigvals(config, plaquette_energy, krylov_dim, delta_ts, num_substeps=2):
-    gep_threshold = 1.e-10
+    gep_threshold = 1.0e-10
 
     dual_lattice = TriangularZ2Lattice(config).plaquette_dual()
     nplaq = dual_lattice.num_plaquettes
@@ -202,7 +202,8 @@ def compute_gen_eigvals(config, plaquette_energy, krylov_dim, delta_ts, num_subs
         matrices = make_geneigval_problems()
 
         for idim, (krylov_matrix, psi_matrix, start_dim) in enumerate(matrices):
-            gen_eigvals[idt, idim] = eigvalsh(krylov_matrix[start_dim:, start_dim:],
-                                              psi_matrix[start_dim:, start_dim:])[0]
+            gen_eigvals[idt, idim] = eigvalsh(
+                krylov_matrix[start_dim:, start_dim:], psi_matrix[start_dim:, start_dim:]
+            )[0]
 
     return gen_eigvals

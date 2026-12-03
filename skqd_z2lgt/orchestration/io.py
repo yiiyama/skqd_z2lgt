@@ -1,25 +1,25 @@
 """Input / output operations."""
+
+import logging
 import os
 from pathlib import Path
-import logging
 from typing import Optional
-import numpy as np
-from scipy.sparse import csr_array
+
 import h5py
 import jax
+import numpy as np
 from qiskit.primitives import BitArray
-from skqd_z2lgt.utils import read_bits, save_bits
+from scipy.sparse import csr_array
+
 from skqd_z2lgt.distributed import save_multiprocess_array
-from skqd_z2lgt.orchestration.parameters import Parameters
 from skqd_z2lgt.orchestration.common import make_lattice
+from skqd_z2lgt.orchestration.parameters import Parameters
+from skqd_z2lgt.utils import read_bits, save_bits
 
 RecoData = tuple[np.ndarray, np.ndarray]  # (syndrome, plaquette data)
 
 
-def load_dmrg(
-    parameters: Parameters,
-    logger: Optional[logging.Logger] = None
-) -> float:
+def load_dmrg(parameters: Parameters, logger: Optional[logging.Logger] = None) -> float:
     path = Path(parameters.pkgpath) / 'dmrg.h5'
     if os.path.exists(path):
         logger.info('DMRG result already exists in the output file.')
@@ -32,7 +32,7 @@ def save_dmrg(
     energy: float,
     # mps_states: np.ndarray,
     # mps_probs: np.ndarray,
-    logger: Optional[logging.Logger] = None
+    logger: Optional[logging.Logger] = None,
 ):
     path = Path(parameters.pkgpath) / 'dmrg.h5'
     with h5py.File(path, 'w', libver='latest') as out:
@@ -47,7 +47,7 @@ def save_raw(
     etype: str,
     idt: int,
     step: int,
-    logger: Optional[logging.Logger] = None
+    logger: Optional[logging.Logger] = None,
 ):
     """Save the sampled bitstrings to files."""
     logger = logger or logging.getLogger(__name__)
@@ -66,10 +66,15 @@ def load_raw(
     parameters: Parameters,
     etype: Optional[str] = None,
     idt: Optional[int] = None,
-    step: Optional[int] = None
-) -> (tuple[list[list[BitArray]], list[list[BitArray]]] | list[list[BitArray]] | list[BitArray]
-      | BitArray):
+    step: Optional[int] = None,
+) -> (
+    tuple[list[list[BitArray]], list[list[BitArray]]]
+    | list[list[BitArray]]
+    | list[BitArray]
+    | BitArray
+):
     """Load the sampled bitstrings from files."""
+
     def read_bit_array(et, itm, st):
         filename = Path(parameters.pkgpath) / 'data' / 'raw' / f'{et}_dt{itm}_k{st}.h5'
         with h5py.File(filename, 'r', libver='latest') as source:
@@ -97,7 +102,7 @@ def save_reco(
     etype: str,
     idt: int,
     step: int,
-    logger: Optional[logging.Logger] = None
+    logger: Optional[logging.Logger] = None,
 ):
     """Save syndrome and plaquette data to files."""
     logger = logger or logging.getLogger(__name__)
@@ -111,11 +116,7 @@ def save_reco(
 
 
 def check_reco(
-    parameters: Parameters,
-    etype: str,
-    idt: int,
-    step: int,
-    logger: Optional[logging.Logger] = None
+    parameters: Parameters, etype: str, idt: int, step: int, logger: Optional[logging.Logger] = None
 ) -> bool:
     logger = logger or logging.getLogger(__name__)
     path = Path(parameters.pkgpath) / 'data' / 'reco' / f'{etype}_dt{idt}_k{step}.h5'
@@ -129,10 +130,15 @@ def load_reco(
     parameters: Parameters,
     etype: Optional[str] = None,
     idt: Optional[int] = None,
-    step: Optional[int] = None
-) -> (tuple[list[list[RecoData]], list[list[RecoData]]] | list[list[RecoData]] | list[RecoData]
-      | RecoData):
+    step: Optional[int] = None,
+) -> (
+    tuple[list[list[RecoData]], list[list[RecoData]]]
+    | list[list[RecoData]]
+    | list[RecoData]
+    | RecoData
+):
     """Load syndrome and plaquette data from files."""
+
     def read_reco_data(et, itm, st):
         path = Path(parameters.pkgpath) / 'data' / 'reco' / f'{et}_dt{itm}_k{st}.h5'
         with h5py.File(path, 'r', libver='latest') as source:
@@ -154,17 +160,15 @@ def load_reco(
 
 
 def check_crbm_model(
-    parameters: Parameters,
-    idt: int,
-    step: int,
-    logger: Optional[logging.Logger] = None
+    parameters: Parameters, idt: int, step: int, logger: Optional[logging.Logger] = None
 ) -> bool:
     """Check existence of a saved model without loading."""
     logger = logger or logging.getLogger(__name__)
     path = Path(parameters.pkgpath) / 'crbm' / f'dt{idt}_k{step}.h5'
     if os.path.exists(path):
-        logger.info('CRBM model for dt=%f step=%d already exists.', parameters.circuit.dts[idt],
-                    step)
+        logger.info(
+            'CRBM model for dt=%f step=%d already exists.', parameters.circuit.dts[idt], step
+        )
         return True
     return False
 
@@ -180,9 +184,7 @@ def load_crbm_train_records(
 
 
 def check_skqd_result(
-    parameters: Parameters,
-    result_name: str,
-    logger: Optional[logging.Logger] = None
+    parameters: Parameters, result_name: str, logger: Optional[logging.Logger] = None
 ) -> bool:
     logger = logger or logging.getLogger(__name__)
     path = Path(parameters.pkgpath) / f'{result_name}.h5'
@@ -193,8 +195,7 @@ def check_skqd_result(
 
 
 def load_skqd_result(
-    parameters: Parameters,
-    mode: str
+    parameters: Parameters, mode: str
 ) -> tuple[np.ndarray, float, np.ndarray] | None:
     """Return the saved SKQD result."""
     path = Path(parameters.pkgpath) / f'skqd_{mode}.h5'
@@ -220,11 +221,7 @@ def save_skqd_result(
         out.create_dataset('subspace_dims', data=subspace_dims)
 
 
-def load_skqd_eigvec(
-    parameters: Parameters,
-    mode: str,
-    packed: bool = True
-):
+def load_skqd_eigvec(parameters: Parameters, mode: str, packed: bool = True):
     path = Path(parameters.pkgpath) / f'skqd_eigvec_{mode}.h5'
     with h5py.File(path, 'r', libver='latest') as source:
         energy = source['energy'][()]
@@ -246,7 +243,7 @@ def save_skqd_eigvec(
     num_bits: int,
     eigvec: jax.Array,
     # ham_proj: Optional[np.ndarray] = None
-    logger: logging.Logger | None = None
+    logger: logging.Logger | None = None,
 ):
     logger = logger or logging.getLogger(__name__)
     path = Path(parameters.pkgpath) / f'skqd_eigvec_{mode}.h5'
@@ -258,8 +255,9 @@ def save_skqd_eigvec(
             dataset.attrs['num_bits'] = num_bits
 
     if jax.process_count() > 1:
-        logger.info("Process %d/%d saving states and eigvec", jax.process_index(),
-                    jax.process_count())
+        logger.info(
+            "Process %d/%d saving states and eigvec", jax.process_index(), jax.process_count()
+        )
         save_multiprocess_array(path, 'states_p', states_p)
         save_multiprocess_array(path, 'eigvec', eigvec)
     else:
@@ -275,10 +273,7 @@ def save_skqd_eigvec(
 
 
 def initialize_skqd_snapshot(
-    parameters: Parameters,
-    mode: str,
-    backup: bool = True,
-    logger: Optional[logging.Logger] = None
+    parameters: Parameters, mode: str, backup: bool = True, logger: Optional[logging.Logger] = None
 ):
     """Create the snapshot file."""
     if jax.process_index() != 0:
@@ -299,19 +294,19 @@ def initialize_skqd_snapshot(
 
     with h5py.File(path, 'w', libver='latest') as out:
         out.create_dataset('iteration', data=np.array(-1, dtype=np.int32))
-        out.create_dataset('energies',
-                           data=np.zeros((parameters.skqd.max_iterations + 1,), dtype=np.float64))
-        out.create_dataset('subspace_dims',
-                           data=np.zeros((parameters.skqd.max_iterations + 1,), dtype=np.int32))
-        out.create_dataset('carryover',
-                           data=np.zeros((parameters.skqd.carryover, num_bytes), dtype=np.uint8))
+        out.create_dataset(
+            'energies', data=np.zeros((parameters.skqd.max_iterations + 1,), dtype=np.float64)
+        )
+        out.create_dataset(
+            'subspace_dims', data=np.zeros((parameters.skqd.max_iterations + 1,), dtype=np.int32)
+        )
+        out.create_dataset(
+            'carryover', data=np.zeros((parameters.skqd.carryover, num_bytes), dtype=np.uint8)
+        )
         out.create_dataset('generator_counts', data=np.zeros((num_generators,), dtype=np.uint32))
 
 
-def load_skqd_snapshot(
-    parameters: Parameters,
-    mode: str
-):
+def load_skqd_snapshot(parameters: Parameters, mode: str):
     path = Path(parameters.pkgpath) / f'skqd_{mode}_snapshot.h5'
     with h5py.File(path, 'r', libver='latest') as source:
         iteration = source['iteration'][()]
@@ -323,10 +318,7 @@ def load_skqd_snapshot(
     return iteration, (energies, subspace_dims), carryover, generator_counts
 
 
-def check_skqd_snapshot(
-    parameters: Parameters,
-    mode: str
-):
+def check_skqd_snapshot(parameters: Parameters, mode: str):
     path = Path(parameters.pkgpath) / f'skqd_{mode}_snapshot.h5'
     if not os.path.exists(path):
         return None
@@ -341,7 +333,7 @@ def save_skqd_snapshot(
     iteration: int,
     history: tuple[np.ndarray, ...],
     carryover: np.ndarray,
-    generator_counts: np.ndarray
+    generator_counts: np.ndarray,
 ):
     if jax.process_index() != 0:
         return

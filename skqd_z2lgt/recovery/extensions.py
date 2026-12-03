@@ -1,11 +1,13 @@
 """State list extensions."""
+
 from collections import defaultdict
-import numpy as np
+
 import jax
 import jax.numpy as jnp
+import numpy as np
 import rustworkx as rx
-from heavyhex_qft.plaquette_dual import PlaquetteDual
 from heavyhex_qft.elements import DummyPlaquette
+from heavyhex_qft.plaquette_dual import PlaquetteDual
 
 
 def vertical_reflection(dual_lattice: PlaquetteDual):
@@ -64,7 +66,7 @@ def vertical_reflection(dual_lattice: PlaquetteDual):
 
     def extend(states_p: jax.Array) -> jax.Array:
         """Extend the states array with vertically reflected plaquette configurations.
-        
+
         The bits are moved directly within the packed representation: for every (output byte,
         input byte, shift) combination, the relevant bits are selected with a mask and shifted in a
         single operation. The plan is built on the host from the concrete indices, so the compiled

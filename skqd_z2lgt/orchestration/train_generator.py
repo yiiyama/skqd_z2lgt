@@ -1,23 +1,26 @@
 """Train the CRBM for configuration recovery."""
+
+import logging
 import os
 from collections.abc import Callable
 from functools import partial
-import logging
 from pathlib import Path
 from typing import Optional
-import numpy as np
+
 import h5py
 import jax
 import jax.numpy as jnp
-from flax import nnx
+import numpy as np
 import optax
+from flax import nnx
+
+from skqd_z2lgt.orchestration.common import make_lattice
+from skqd_z2lgt.orchestration.io import load_reco
+from skqd_z2lgt.orchestration.parameters import Parameters
 from skqd_z2lgt.recovery.crbm import ConditionalRBM
 from skqd_z2lgt.recovery.loss import cd_meanloss
-from skqd_z2lgt.recovery.train import train_crbm
 from skqd_z2lgt.recovery.metric import success_rate
-from skqd_z2lgt.orchestration.parameters import Parameters, CRBMParameters
-from skqd_z2lgt.orchestration.io import load_reco
-from skqd_z2lgt.orchestration.common import make_lattice
+from skqd_z2lgt.recovery.train import train_crbm
 
 
 def save_model(
@@ -26,7 +29,7 @@ def save_model(
     records: dict[str, np.ndarray],
     idt: int,
     step: int,
-    logger: Optional[logging.Logger] = None
+    logger: Optional[logging.Logger] = None,
 ):
     """Save the weight parameters of the CRBM model into file."""
     logger = logger or logging.getLogger(__name__)
@@ -46,7 +49,7 @@ def load_model(
     idt: int,
     step: int,
     compile_for: Optional[tuple[int, int]] = None,
-    jax_device_id: Optional[int] = None
+    jax_device_id: Optional[int] = None,
 ) -> ConditionalRBM:
     """Construct CRBM models from saved weights."""
     if jax_device_id is None:
@@ -61,16 +64,13 @@ def load_model(
             if compile_for:
                 model.sample(
                     jnp.zeros((compile_for[0], model.weights_vu.shape[1]), dtype=np.uint8),
-                    size=compile_for[1]
+                    size=compile_for[1],
                 )
     return model
 
 
 def new_model(
-    parameters: Parameters,
-    idt: int,
-    step: int,
-    num_h: Optional[int] = None
+    parameters: Parameters, idt: int, step: int, num_h: Optional[int] = None
 ) -> ConditionalRBM:
     lattice = make_lattice(parameters)
     num_v = lattice.num_active_plaquettes
@@ -92,7 +92,7 @@ def best_model_cond(iepoch, records):
 def make_convergence_cond(window: int) -> Callable:
     def convergence_cond(iepoch, records):
         sr = records['test_success_rate']
-        i_best = jnp.argmax(jnp.where(jnp.arange(sr.shape[0]) < iepoch, sr, 0.))
+        i_best = jnp.argmax(jnp.where(jnp.arange(sr.shape[0]) < iepoch, sr, 0.0))
         return iepoch > i_best + window
 
     return convergence_cond
@@ -103,12 +103,15 @@ def train_single_model(
     idt: int,
     step: int,
     profile: Optional[str] = None,
-    logger: Optional[logging.Logger] = None
+    logger: Optional[logging.Logger] = None,
 ):
     """Train a single CRBM model."""
     logger = logger or logging.getLogger(__name__)
-    logger.info('Training CRBM model for time interval %f, Trotter step %d',
-                parameters.circuit.dts[idt], step)
+    logger.info(
+        'Training CRBM model for time interval %f, Trotter step %d',
+        parameters.circuit.dts[idt],
+        step,
+    )
     cparams = parameters.crbm
 
     data = load_reco(parameters, etype='ref', idt=idt, step=step)
@@ -122,12 +125,19 @@ def train_single_model(
 
     if profile:
         jax.profiler.start_trace(profile)
-    best_model, records = train_crbm(model, data, batch_size=cparams.train_batch_size,
-                                     num_epochs=cparams.num_epochs, loss_fn_train=loss_fn_train,
-                                     loss_fn_test=loss_fn_test, optax_fn=optax_fn,
-                                     metrics_test=metrics_test, best_model_cond=best_model_cond,
-                                     convergence_cond=convergence_cond,
-                                     train_eval_unit=cparams.train_eval_unit)
+    best_model, records = train_crbm(
+        model,
+        data,
+        batch_size=cparams.train_batch_size,
+        num_epochs=cparams.num_epochs,
+        loss_fn_train=loss_fn_train,
+        loss_fn_test=loss_fn_test,
+        optax_fn=optax_fn,
+        metrics_test=metrics_test,
+        best_model_cond=best_model_cond,
+        convergence_cond=convergence_cond,
+        train_eval_unit=cparams.train_eval_unit,
+    )
     if profile:
         jax.profiler.stop_trace()
 
@@ -137,10 +147,11 @@ def train_single_model(
 
 
 if __name__ == '__main__':
+    import argparse
     import sys
     import time
-    import argparse
     from itertools import product
+
     from skqd_z2lgt.orchestration.open_output import open_output
 
     parser = argparse.ArgumentParser()
@@ -157,9 +168,9 @@ if __name__ == '__main__':
         level=getattr(logging, options.log_level.upper()),
         format='%(asctime)s [%(name)s] %(levelname)s: %(message)s',
         datefmt='%Y-%m-%d %H:%M:%S',
-        stream=sys.stdout
+        stream=sys.stdout,
     )
-    if (jobid := os.getenv('PBS_JOBID')):
+    if jobid := os.getenv('PBS_JOBID'):
         print(f'PBS JOBID {jobid} started at {time.asctime()}')
 
     if options.gpu:
@@ -182,6 +193,7 @@ if __name__ == '__main__':
 
     if options.mpi:
         from mpi4py import MPI  # pylint: disable=no-name-in-module
+
         comm = MPI.COMM_WORLD
         task_specs = [task_specs[comm.Get_rank()]]
 

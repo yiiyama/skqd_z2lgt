@@ -1,11 +1,13 @@
 """Wrapper for ising_dmrg.jl."""
+
 import os
+import subprocess
 import sys
 import tempfile
-import subprocess
 from typing import Optional
-import numpy as np
+
 import h5py
+import numpy as np
 from qiskit.quantum_info import SparsePauliOp
 
 
@@ -14,8 +16,8 @@ def ising_dmrg(
     filename: Optional[str] = None,
     nsweeps: int = 5,
     maxdim: Optional[list[int]] = None,
-    cutoff: float = 1.e-10,
-    julia_bin: str | list[str] = 'julia'
+    cutoff: float = 1.0e-10,
+    julia_bin: str | list[str] = 'julia',
 ):
     """Call ising_dmrg.jl. There must be a much smarter way to do this."""
     zz_indices = []
@@ -61,24 +63,25 @@ def ising_dmrg(
         out.create_dataset('maxdim', data=maxdim)
         out.create_dataset('cutoff', data=cutoff)
 
-    program = os.path.join(
-        os.path.dirname(__file__),
-        '_julia',
-        'ising_dmrg.jl'
-    )
+    program = os.path.join(os.path.dirname(__file__), '_julia', 'ising_dmrg.jl')
 
     if isinstance(julia_bin, str):
         julia_bin = [julia_bin]
 
     try:
-        proc = subprocess.run(julia_bin + [program, filename],
-                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=True)
+        proc = subprocess.run(
+            julia_bin + [program, filename],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            check=True,
+        )
     except subprocess.CalledProcessError as exc:
         sys.stderr.write(exc.output + '\n')
         sys.stderr.write(exc.stderr + '\n')
         sys.stderr.flush()
         raise
-    
+
     if proc.stdout:
         sys.stdout.write(proc.stdout)
         sys.stdout.flush()
@@ -99,14 +102,10 @@ def get_mps_probs(
     filename: str,
     num_samples: int = 100000,
     num_threads: Optional[int] = None,
-    julia_bin: str | list[str] = 'julia'
+    julia_bin: str | list[str] = 'julia',
 ) -> tuple[np.ndarray, np.ndarray]:
     """Call mps_sparsity.jl and get the list of probable computational basis states."""
-    program = os.path.join(
-        os.path.dirname(__file__),
-        '_julia',
-        'mps_sparsity.jl'
-    )
+    program = os.path.join(os.path.dirname(__file__), '_julia', 'mps_sparsity.jl')
 
     if isinstance(julia_bin, str):
         julia_bin = [julia_bin]
@@ -114,8 +113,13 @@ def get_mps_probs(
     if num_threads is not None:
         julia_bin += ['-t', f'{num_threads}']
 
-    proc = subprocess.run(julia_bin + [program, filename, str(num_samples)],
-                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=True)
+    proc = subprocess.run(
+        julia_bin + [program, filename, str(num_samples)],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        check=True,
+    )
     if proc.stdout:
         sys.stdout.write(proc.stdout)
         sys.stdout.flush()
@@ -137,13 +141,9 @@ def get_mps_coverage(
     ndt: int,
     nstep: int,
     nexp: int,
-    julia_bin: str | list[str] = 'julia'
+    julia_bin: str | list[str] = 'julia',
 ) -> float:
-    program = os.path.join(
-        os.path.dirname(__file__),
-        '_julia',
-        'mps_coverage.jl'
-    )
+    program = os.path.join(os.path.dirname(__file__), '_julia', 'mps_coverage.jl')
 
     if isinstance(julia_bin, str):
         julia_bin = [julia_bin]
@@ -153,8 +153,13 @@ def get_mps_coverage(
 
     args = [filename, samples_filename, f'c{icp}/dt{ndt}/step{nstep + 1}/exp{nexp}', out_filename]
 
-    proc = subprocess.run(julia_bin + [program] + args,
-                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=True)
+    proc = subprocess.run(
+        julia_bin + [program] + args,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        check=True,
+    )
     if proc.stdout:
         sys.stdout.write(proc.stdout)
         sys.stdout.flush()

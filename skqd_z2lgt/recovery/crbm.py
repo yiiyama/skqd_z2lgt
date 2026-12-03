@@ -1,10 +1,12 @@
 """Conditional restricted Boltzmann machine."""
+
 import logging
 from typing import Optional
-import numpy as np
+
 import h5py
 import jax
 import jax.numpy as jnp
+import numpy as np
 from flax import nnx
 
 LOG = logging.getLogger(__name__)
@@ -12,11 +14,12 @@ LOG = logging.getLogger(__name__)
 
 class ConditionalRBM(nnx.Module):
     """Conditional restricted Boltzmann machine."""
+
     def __init__(self, num_u: int, num_v: int, num_h: int, *, rngs: Optional[nnx.Rngs] = None):
         if rngs is None:
             rngs = nnx.Rngs(params=0, sample=0)
 
-        init = nnx.initializers.normal(1.)
+        init = nnx.initializers.normal(1.0)
         self.weights_vu = nnx.Param(init(rngs.params(), (num_v, num_u), jnp.float64))
         self.weights_hu = nnx.Param(init(rngs.params(), (num_h, num_u), jnp.float64))
         self.weights_hv = nnx.Param(init(rngs.params(), (num_h, num_v), jnp.float64))
@@ -31,7 +34,7 @@ class ConditionalRBM(nnx.Module):
             self.weights_vu.shape[1],
             self.bias_v.shape[0],
             self.bias_h.shape[0],
-            rngs=nnx.Rngs(params=self.rngs.params, sample=self.rngs.sample)
+            rngs=nnx.Rngs(params=self.rngs.params, sample=self.rngs.sample),
         )
         params = nnx.split(self, nnx.Param, ...)[1]
         for key, param in params.items():
@@ -102,7 +105,7 @@ class ConditionalRBM(nnx.Module):
             params['weights_vu'].shape[1],
             params['bias_v'].shape[0],
             params['bias_h'].shape[0],
-            rngs=rngs
+            rngs=rngs,
         )
         for key, value in params.items():
             getattr(model, key).value = value
@@ -115,9 +118,11 @@ class ConditionalRBM(nnx.Module):
     @nnx.jit
     def energy(self, u_state: jax.Array, v_state: jax.Array, h_state: jax.Array) -> jax.Array:
         """Energy function."""
-        e_val = -(h_state[:, None, :] @ self.weights_hv @ v_state[:, :, None]
-                  + v_state[:, None, :] @ self.weights_vu @ u_state[:, :, None]
-                  + h_state[:, None, :] @ self.weights_hu @ u_state[:, :, None])
+        e_val = -(
+            h_state[:, None, :] @ self.weights_hv @ v_state[:, :, None]
+            + v_state[:, None, :] @ self.weights_vu @ u_state[:, :, None]
+            + h_state[:, None, :] @ self.weights_hu @ u_state[:, :, None]
+        )
         e_val = jnp.squeeze(e_val, axis=(1, 2))
         e_val -= v_state @ self.bias_v + h_state @ self.bias_h
         return e_val
@@ -125,13 +130,17 @@ class ConditionalRBM(nnx.Module):
     @nnx.jit
     def free_energy(self, u_state: jax.Array, v_state: jax.Array) -> jax.Array:
         """Free energy -log(sum_h(exp(-E(v,h,u))))."""
-        f_val = -jnp.vecdot(v_state,
-                            jnp.tensordot(u_state, self.weights_vu, (-1, 1)) + self.bias_v)
+        f_val = -jnp.vecdot(v_state, jnp.tensordot(u_state, self.weights_vu, (-1, 1)) + self.bias_v)
         f_val -= jnp.sum(
-            jnp.log(1. + jnp.exp(jnp.tensordot(v_state, self.weights_hv, (-1, 1))
-                                 + jnp.tensordot(u_state, self.weights_hu, (-1, 1))
-                                 + self.bias_h)),
-            axis=-1
+            jnp.log(
+                1.0
+                + jnp.exp(
+                    jnp.tensordot(v_state, self.weights_hv, (-1, 1))
+                    + jnp.tensordot(u_state, self.weights_hu, (-1, 1))
+                    + self.bias_h
+                )
+            ),
+            axis=-1,
         )
         return f_val
 
@@ -145,8 +154,7 @@ class ConditionalRBM(nnx.Module):
         this function.
         """
         num_v = self.bias_v.shape[0]
-        all_v = ((jnp.arange(2 ** num_v)[:, None] >> jnp.arange(num_v)[None, :])
-                 % 2).astype(np.uint8)
+        all_v = ((jnp.arange(2**num_v)[:, None] >> jnp.arange(num_v)[None, :]) % 2).astype(np.uint8)
         all_f = self.free_energy(u_state, all_v)
         norm = jnp.mean(all_f, axis=0)
         all_f -= norm[None, ...]
@@ -180,7 +188,7 @@ class ConditionalRBM(nnx.Module):
         size: Optional[int | tuple[int, ...]] = None,
         final_state_only: bool = False,
         impl: str = 'tensordot',
-        unroll: int | bool = 1
+        unroll: int | bool = 1,
     ) -> jax.Array:
         """MCMC sample generation."""
         if size is None:
@@ -210,11 +218,12 @@ class ConditionalRBM(nnx.Module):
         batch_dims = (np.prod(size).astype(int),) + u_state.shape[:-1]
         cmps = (
             self._activation_comparator(batch_dims + self.bias_h.shape) - uwb_h,
-            self._activation_comparator(batch_dims + self.bias_v.shape) - uwb_v
+            self._activation_comparator(batch_dims + self.bias_v.shape) - uwb_v,
         )
 
-        final_v, v_states = jax.lax.scan(loop_body, init_v_state.astype(self.bias_v.dtype), xs=cmps,
-                                         unroll=unroll)
+        final_v, v_states = jax.lax.scan(
+            loop_body, init_v_state.astype(self.bias_v.dtype), xs=cmps, unroll=unroll
+        )
         if final_state_only:
             return final_v.astype(np.uint8)
         return v_states
@@ -226,8 +235,8 @@ class ConditionalRBM(nnx.Module):
         Instead of comparing a sample u from the uniform distribution to f, we precompute
         -log(1/u-1) and compare it to x.
         """
-        uniform = jax.random.uniform(self.rngs.sample(), shape, minval=1.e-12)
-        return -jnp.log(1. / uniform - 1.)
+        uniform = jax.random.uniform(self.rngs.sample(), shape, minval=1.0e-12)
+        return -jnp.log(1.0 / uniform - 1.0)
 
     @nnx.jit
     def percloss_states(self, u_state: jax.Array):
@@ -237,30 +246,17 @@ class ConditionalRBM(nnx.Module):
         return v_states[min_indices, jnp.arange(u_state.shape[0])]
 
     @nnx.jit
-    def percloss(
-        self,
-        u_state: jax.Array,
-        v_state: jax.Array,
-        vhat_state: jax.Array
-    ) -> jax.Array:
+    def percloss(self, u_state: jax.Array, v_state: jax.Array, vhat_state: jax.Array) -> jax.Array:
         return self.free_energy(u_state, v_state) - self.free_energy(u_state, vhat_state)
 
     @nnx.jit
-    def meanloss(
-        self,
-        u_state: jax.Array,
-        v_state: jax.Array,
-        vg_states: jax.Array
-    ) -> jax.Array:
-        return (self.free_energy(u_state, v_state)
-                - jnp.mean(self.free_energy(u_state, vg_states), axis=0))
+    def meanloss(self, u_state: jax.Array, v_state: jax.Array, vg_states: jax.Array) -> jax.Array:
+        return self.free_energy(u_state, v_state) - jnp.mean(
+            self.free_energy(u_state, vg_states), axis=0
+        )
 
     @nnx.jit(static_argnames=['size'])
-    def sample(
-        self,
-        u_state: jax.Array,
-        size: Optional[int | tuple[int, ...]] = None
-    ) -> jax.Array:
+    def sample(self, u_state: jax.Array, size: Optional[int | tuple[int, ...]] = None) -> jax.Array:
         """Generate samples of v vectors.
 
         Returns the result of Gibbs sampling from a thermalized state. Thermalization is performed

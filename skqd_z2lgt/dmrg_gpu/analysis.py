@@ -1,7 +1,9 @@
 """Extrapolation of DMRG energies to zero truncation error / zero variance."""
+
 from __future__ import annotations
 
 from typing import Optional
+
 import numpy as np
 
 
@@ -14,15 +16,15 @@ def extrapolation_points(history: list) -> list:
     """
     last = {}
     for record in history:
-        if record.noise == 0.:
+        if record.noise == 0.0:
             last[record.maxdim] = record
-    return [rec for rec in last.values() if rec.max_trunc_err > 0.]
+    return [rec for rec in last.values() if rec.max_trunc_err > 0.0]
 
 
 def _linear_fit(x: np.ndarray, y: np.ndarray, npoints: int) -> dict:
     order = np.argsort(x)[:npoints]  # Points with the smallest x are the most reliable
     x, y = x[order], y[order]
-    if len(x) < 2 or np.ptp(x) == 0.:
+    if len(x) < 2 or np.ptp(x) == 0.0:
         return {}
     slope, intercept = np.polyfit(x, y, 1)
     return {'energy': float(intercept), 'slope': float(slope), 'x': x.tolist(), 'y': y.tolist()}
@@ -38,8 +40,10 @@ def extrapolate(history: list, npoints: int = 4) -> dict:
     The extrapolation distance is a conservative error bar, not a statistical one.
     """
     points = extrapolation_points(history)
-    result: dict = {'energy_best': float(min(rec.energy for rec in history)),
-                    'npoints': len(points)}
+    result: dict = {
+        'energy_best': float(min(rec.energy for rec in history)),
+        'npoints': len(points),
+    }
     if len(points) < 2:
         return result
     energies = np.array([rec.energy for rec in points])
