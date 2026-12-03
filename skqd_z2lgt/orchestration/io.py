@@ -6,9 +6,10 @@ from typing import Optional
 import numpy as np
 from scipy.sparse import csr_array
 import h5py
+import jax
 from qiskit.primitives import BitArray
 from skqd_z2lgt.utils import read_bits, save_bits
-from skqd_z2lgt.recovery.crbm import ConditionalRBM
+from skqd_z2lgt.distributed import save_multiprocess_array
 from skqd_z2lgt.orchestration.parameters import Parameters
 from skqd_z2lgt.orchestration.common import make_lattice
 
@@ -198,11 +199,8 @@ def load_skqd_result(
     """Return the saved SKQD result."""
     path = Path(parameters.pkgpath) / f'skqd_{mode}.h5'
     with h5py.File(path, 'r', libver='latest') as source:
-        # sqd_states = read_bits(source['sqd_states'])
         energies = source['energies'][()]
-        # eigvec = source['eigvec'][()]
         subspace_dims = source['subspace_dims'][()]
-    # return sqd_states, energy, eigvec
     return energies, subspace_dims
 
 
@@ -211,22 +209,58 @@ def save_skqd_result(
     mode: str,
     energies: np.ndarray,
     subspace_dims: np.ndarray,
-    # states: np.ndarray,
-    # eigvec: np.ndarray,
-    # ham_proj: Optional[np.ndarray] = None
 ):
     """Save the SKQD result to file."""
     path = Path(parameters.pkgpath) / f'skqd_{mode}.h5'
     with h5py.File(path, 'w', libver='latest') as out:
         out.create_dataset('energies', data=energies)
         out.create_dataset('subspace_dims', data=subspace_dims)
-        # save_bits(out, 'states', states)
-        # out.create_dataset('eigvec', data=eigvec)
-        # if ham_proj is not None:
-        #     group = out.create_group('ham_proj')
-        #     group.create_dataset('data', data=ham_proj.data)
-        #     group.create_dataset('indices', data=ham_proj.indices)
-        #     group.create_dataset('indptr', data=ham_proj.indptr)
+
+
+def load_skqd_eigvec(
+    parameters: Parameters,
+    mode: str
+):
+    path = Path(parameters.pkgpath) / f'skqd_eigvec_{mode}.h5'
+    with h5py.File(path, 'r', libver='latest') as source:
+        energy = source['energy'][()]
+        subspace_dim = source['subspace_dim'][()]
+        states = read_bits(source['states_p'], offset=1)[:subspace_dim]
+        eigvec = source['eigvec'][:subspace_dim]
+    return energy, states, eigvec
+
+
+def save_skqd_eigvec(
+    parameters: Parameters,
+    mode: str,
+    energy: np.ndarray,
+    subspace_dim: int,
+    states_p: jax.Array,
+    num_bits: int,
+    eigvec: jax.Array,
+    # ham_proj: Optional[np.ndarray] = None
+):
+    path = Path(parameters.pkgpath) / f'skqd_eigvec_{mode}.h5'
+    with h5py.File(path, 'w', libver='latest') as out:
+        out.create_dataset('energy', data=energy)
+        out.create_dataset('subspace_dim', data=subspace_dim)
+        dataset = out.create_dataset('states_p', shape=states_p.shape, dtype=states_p.dtype)
+        dataset.attrs['num_bits'] = num_bits
+        out.create_dataset('eigvec', shape=eigvec.shape, dtype=eigvec.dtype)
+
+    if jax.process_count() > 1:
+        save_multiprocess_array(path, 'states_p', states_p)
+        save_multiprocess_array(path, 'eigvec', eigvec)
+    else:
+        with h5py.File(path, 'a', libver='latest') as out:
+            out['states_p'][:] = states_p
+            out['eigvec'][:] = eigvec
+
+    # if ham_proj is not None:
+    #     group = out.create_group('ham_proj')
+    #     group.create_dataset('data', data=ham_proj.data)
+    #     group.create_dataset('indices', data=ham_proj.indices)
+    #     group.create_dataset('indptr', data=ham_proj.indptr)
 
 
 def initialize_skqd_snapshot(
@@ -243,11 +277,9 @@ def initialize_skqd_snapshot(
 
     path = Path(parameters.pkgpath) / f'skqd_{mode}_snapshot.h5'
     if backup and os.path.exists(path):
-        backup_path = str(path).replace('.h5', '_backup1.h5')
-        ibk = 1        
-        while os.path.exists(backup_path):
-            backup_path = backup_path.replace(f'_backup{ibk}.h5', f'_backup{ibk + 1}.h5')
-            ibk += 1            
+        with h5py.File(path, 'r', libver='latest') as source:
+            iteration = source['iteration'][()]
+        backup_path = str(path).replace('.h5', f'_iter{iteration}.h5')
         os.rename(path, backup_path)
         logger.info('Snapshot file %s exists. Renamed to %s.', path, backup_path)
 

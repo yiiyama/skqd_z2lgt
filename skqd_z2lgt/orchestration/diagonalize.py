@@ -13,7 +13,8 @@ from skqd_z2lgt.truncation_sqd import (
     make_pt_core,
     generate_recovery,
     generate_random,
-    iterative_sqd
+    iterative_sqd,
+    single_sqd
 )
 from skqd_z2lgt.recovery.crbm import ConditionalRBM
 from skqd_z2lgt.recovery.extensions import vertical_reflection
@@ -23,6 +24,7 @@ from skqd_z2lgt.orchestration.common import make_dual_lattice
 from skqd_z2lgt.orchestration.io import (
     load_reco,
     save_skqd_result,
+    save_skqd_eigvec,
     initialize_skqd_snapshot,
     save_skqd_snapshot,
     load_skqd_snapshot
@@ -126,9 +128,9 @@ def load_snapshot(parameters: Parameters, mode: str, generators: ConditionalRBM)
     iteration, history, carryover, counts = load_skqd_snapshot(parameters, mode)
     # If max_iterations has been updated, resize the arrays and re-initialize the snapshot file
     if jax.process_index() == 0:
-        if history[0].shape[0] != parameters.skqd.max_iterations + 1:
-            history = tuple(np.resize(rec, parameters.skqd.max_iterations + 1)
-                            for rec in history)
+        maxiter = parameters.skqd.max_iterations
+        if maxiter > 0 and history[0].shape[0] != maxiter + 1:
+            history = tuple(np.resize(rec, maxiter + 1) for rec in history)
             initialize_skqd_snapshot(parameters, mode)
             save_skqd_snapshot(parameters, mode, iteration, history, carryover, counts)
         if MPI and MPI.COMM_WORLD.Get_size() != 1:
@@ -148,6 +150,7 @@ def diagonalize_in_mode(
     """Project and diagonalize the Hamiltonian with CRBM or local configuration recovery."""
     logger = logger or logging.getLogger(__name__)
     proc_id = jax.process_index()
+    skparams = parameters.skqd
 
     def loginfo(msg, *args):
         if proc_id == 0:
@@ -175,11 +178,11 @@ def diagonalize_in_mode(
         dual_lattice.make_hamiltonian(parameters.lgt.plaquette_energy),
         add_padding=True
     )
-    loginfo('Generating the PT core (<=%d excitations)', parameters.skqd.pt_core_max)
-    pt_core = make_pt_core(hamiltonian.num_qubits, parameters.skqd.pt_core_max)
+    loginfo('Generating the PT core (<=%d excitations)', skparams.pt_core_max)
+    pt_core = make_pt_core(hamiltonian.num_qubits, skparams.pt_core_max)
 
     extension_fns = []
-    for fname in parameters.skqd.extensions:
+    for fname in skparams.extensions:
         loginfo('Setting up CR extension %s', fname)
         # Potentially set up a dict with factory functions
         if fname == 'vertical_reflection':
@@ -192,29 +195,44 @@ def diagonalize_in_mode(
                 states_p = fn(states_p)
             return states_p
 
-    loginfo('Setting up snapshot callback')
+    if resume:
+        loginfo('Loading snapshot')
+        niter, history, carryover = load_snapshot(parameters, mode, generators)
+    else:
+        if proc_id == 0:
+            initialize_skqd_snapshot(parameters, mode)
+        carryover = None
+
+    if skparams.max_iterations == 0:
+        result = single_sqd(hamiltonian, generator_fn, generators, generator_args,
+                            skparams.num_gen, pt_core, extension=extension, carryover=carryover,
+                            return_states=True)
+        eigval, eigvec, states_u, subspace_dim = result
+        if proc_id == 0:
+            save_skqd_eigvec(parameters, mode, eigval, subspace_dim, states_u,
+                             hamiltonian.num_qubits, eigvec)
+        
+        return eigval
 
     def callback(iteration, result, history, gens):
         if proc_id == 0:
             save_skqd_snapshot(parameters, mode, iteration, history, result[2],
                                gens.rngs.sample.count.get_value())
 
-    if resume:
-        init = load_snapshot(parameters, mode, generators)
-    else:
-        if proc_id == 0:
-            initialize_skqd_snapshot(parameters, mode)
-        init = None
-
     loginfo('Starting SKQD iterations. Max iterations %d, convergence tolerance %.1e',
-            parameters.skqd.max_iterations, parameters.skqd.energy_convergence)
+            skparams.max_iterations, skparams.energy_convergence)
+
+    if carryover is None:
+        init = None
+    else:
+        init = (niter, history, carryover)
     
     if profile:
         jax.profiler.start_trace(profile)
     niter, history = iterative_sqd(hamiltonian, generator_fn, generators, generator_args,
-                                   parameters.skqd.num_gen, pt_core, parameters.skqd.carryover,
-                                   parameters.skqd.max_iterations,
-                                   parameters.skqd.energy_convergence,
+                                   skparams.num_gen, pt_core, skparams.carryover,
+                                   skparams.max_iterations,
+                                   skparams.energy_convergence,
                                    extension=extension, init=init, callback=callback)
     if profile:
         jax.profiler.stop_trace()
@@ -263,6 +281,7 @@ if __name__ == '__main__':
     parser.add_argument('mode')
     parser.add_argument('--resume', action='store_true')
     parser.add_argument('--niter', type=int)
+    parser.add_argument('--single', action='store_true')
     parser.add_argument('--mpi', nargs='?', const=True)
     parser.add_argument('--gpus', help='CUDA_VISIBLE_DEVICES')
     parser.add_argument('--profile')
@@ -283,6 +302,8 @@ if __name__ == '__main__':
 
     direct_sharding(options.mpi, options.gpus)
     parameters = open_output(options.pkgpath)
-    if options.niter:
+    if options.single:
+        parameters.skqd.max_iterations = 0
+    elif options.niter:
         parameters.skqd.max_iterations = options.niter
     diagonalize_in_mode(parameters, options.mode, resume=options.resume, profile=options.profile)

@@ -8,7 +8,7 @@ from numpy.typing import NDArray
 import jax
 import jax.numpy as jnp
 from jax.experimental import io_callback
-from jax.sharding import get_abstract_mesh
+from jax.sharding import get_abstract_mesh, PartitionSpec as P
 from flax import nnx
 from rqutils.paulis.symplectic import PauliSumXZ
 from rqutils.sqd import SQDOptions, run_sqd
@@ -113,6 +113,14 @@ def generate_random(generators, num_gen, args):
     return jnp.packbits(gen_states, axis=1)
 
 
+def best_n_states(probs, states_u, n, pt_max=None):
+    counts = jnp.sum(jnp.bitwise_count(states_u), axis=1)
+    if pt_max is not None:
+        probs = jnp.where(counts > pt_max, probs, 0.)
+    sorted_probs, indices = jax.lax.top_k(probs, k=n)
+    return sorted_probs, states_u[indices]
+
+
 @nnx.jit(static_argnames=['return_best'])
 def compose_and_diagonalize(
     hamiltonian: PauliSumXZ,
@@ -131,22 +139,53 @@ def compose_and_diagonalize(
                                                      options=options)
     if return_best == 0:
         return eigval, subspace_dim
+    if return_best == -1:
+        return eigval, eigvec, states_u, subspace_dim
 
-    sort_idx = jnp.argsort(jnp.square(eigvec), descending=True, dtype=np.int32)
-    sort_idx = jnp.where(sort_idx < subspace_dim, sort_idx, -1)
-    sorted_states = states_u.at[sort_idx].get(mode='fill', fill_value=0,
-                                              wrap_negative_indices=False)
+    probs = jnp.square(eigvec)
     pt_max = jnp.max(jnp.sum(jnp.bitwise_count(pt_core), axis=1))
-    selection = jnp.sum(jnp.bitwise_count(sorted_states), axis=1) > pt_max
-    select_idx = jnp.cumsum(
-        jnp.bincount(
-            jnp.cumsum(selection, dtype=np.int32),
-            length=return_best
-        ),
-        dtype=np.int32
-    )
-    states = sorted_states[select_idx]
+
+    if mesh.size > 1:
+        if return_best < probs.shape[0] // mesh.size:
+            probs, states_u = jax.shard_map(
+                best_n_states,
+                in_specs=(P(mesh.axis_names), P(mesh.axis_names, None), P(None), P(None)),
+                out_specs=(P(mesh.axis_names), P(mesh.axis_names, None))
+            )(probs, states_u, return_best, pt_max)
+    
+        probs = jax.reshard(probs, P(None))
+        states_u = jax.reshard(states_u, P(None, None))
+
+    states = best_n_states(probs, states_u, return_best)[1]
     return eigval, subspace_dim, states
+
+
+@nnx.jit(
+    static_argnames=[
+        'generator_fn',
+        'num_gen',
+        'extension',
+        'return_states'
+    ]
+)
+def single_sqd(
+    hamiltonian: PauliSumXZ,
+    generator_fn: Callable,
+    generators: nnx.Module,
+    generator_args: tuple[Any, ...],
+    num_gen: int,
+    pt_core: NDArray,
+    extension: Optional[Callable] = None,
+    carryover: Optional[tuple] = None,
+    return_states: bool = False
+):
+    gen_states = generator_fn(generators, num_gen, generator_args)
+    if extension is not None:
+        gen_states = extension(gen_states)
+    if carryover is None:
+        carryover = jnp.empty_like(pt_core, shape=(0, pt_core.shape[1]))
+    return compose_and_diagonalize(hamiltonian, gen_states, pt_core, carryover,
+                                   return_best=-1 if return_states else 0)
 
 
 @nnx.jit(
