@@ -5,7 +5,7 @@ import jax.numpy as jnp
 from rqutils.sqd import get_xsource
 
 
-@jax.jit(static_argnames=['nplaq', 'max_order'])
+@jax.jit(static_argnames=["nplaq", "max_order"])
 def make_perturbation_series(nplaq: int, max_order: int, states_p: jax.Array, lengths: jax.Array):
     xsources = jax.lax.map(
         lambda x: get_xsource(x, states_p, sorted_input=False),
@@ -22,7 +22,7 @@ def make_perturbation_series(nplaq: int, max_order: int, states_p: jax.Array, le
 
     def add_ac(ix, val):
         ac, ac_prev = val
-        ac += ac_prev.at[xsources[ix]].get(mode='fill', fill_value=0.0, wrap_negative_indices=False)
+        ac += ac_prev.at[xsources[ix]].get(mode="fill", fill_value=0.0, wrap_negative_indices=False)
         return ac, ac_prev
 
     def compute(iloop, val):

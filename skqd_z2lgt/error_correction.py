@@ -109,7 +109,7 @@ def _decode_batch(batch_array, num_bits, dual_lattice):
     )
 
     matching = Matching(csc_matrix(lattice.vl_matrix))
-    link_states = read_bits(batch_array, num_bits=num_bits, align='right')
+    link_states = read_bits(batch_array, num_bits=num_bits, align="right")
     for ishot, link_state in enumerate(link_states):
         syndrome, plaq_state = _decode(link_state, dual_lattice, matching, magnetic_mask)
         out[0][ishot] = syndrome

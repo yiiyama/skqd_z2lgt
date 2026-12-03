@@ -15,9 +15,9 @@ LOG = logging.getLogger(__name__)
 
 def parse_gpus(gpus: str | list | None, astype=str):
     if astype is str and isinstance(gpus, list):
-        return ','.join(f'{d}' for d in gpus)
+        return ",".join(f"{d}" for d in gpus)
     if astype is list and isinstance(gpus, str):
-        return list(map(int, gpus.split(',')))
+        return list(map(int, gpus.split(",")))
     return gpus
 
 
@@ -26,7 +26,7 @@ def distributed_initialize(mpi: bool | str = False, gpus: str | list[int] | None
     if mpi:
         from mpi4py import MPI
 
-        if mpi == 'local':
+        if mpi == "local":
             comm = MPI.COMM_WORLD
             # Split the communicator by shared memory / node
             local_comm = comm.Split_type(MPI.COMM_TYPE_SHARED)
@@ -40,9 +40,9 @@ def distributed_initialize(mpi: bool | str = False, gpus: str | list[int] | None
             else:
                 # We assume one process per GPU is created
                 local_device_ids = [local_rank]
-            LOG.info('Process %d uses GPU %d', jax.process_index(), local_device_ids[0])
+            LOG.info("Process %d uses GPU %d", jax.process_index(), local_device_ids[0])
             jax.distributed.initialize(
-                'localhost:10000',
+                "localhost:10000",
                 comm.Get_size(),
                 comm.Get_rank(),
                 local_device_ids=local_device_ids,
@@ -53,11 +53,11 @@ def distributed_initialize(mpi: bool | str = False, gpus: str | list[int] | None
             )
 
         if jax.process_index() == 0:
-            LOG.info('All device slices: %s', [d.slice_index for d in jax.devices()])
+            LOG.info("All device slices: %s", [d.slice_index for d in jax.devices()])
 
     elif gpus:
-        LOG.info('Parallelizing over %s', gpus)
-        os.environ['CUDA_VISIBLE_DEVICES'] = parse_gpus(gpus)
+        LOG.info("Parallelizing over %s", gpus)
+        os.environ["CUDA_VISIBLE_DEVICES"] = parse_gpus(gpus)
 
 
 def direct_sharding(mpi: bool | str = False, gpus: str | list = None, set_mesh: bool = True):
@@ -67,17 +67,17 @@ def direct_sharding(mpi: bool | str = False, gpus: str | list = None, set_mesh: 
     if (ndev := jax.device_count()) == 1:
         return None
 
-    axis_names = ('x', 'y')
+    axis_names = ("x", "y")
 
     if mpi:
-        unique_slices = set(getattr(d, 'slice_index', 0) for d in jax.devices())
+        unique_slices = set(getattr(d, "slice_index", 0) for d in jax.devices())
         num_slices = len(unique_slices)
         ndev_per_slice = ndev // num_slices
         inner_mesh_shape = (1, ndev_per_slice)
         outer_mesh_shape = (num_slices, 1)
         if jax.process_index() == 0:
             LOG.info(
-                'Inner mesh shape: %s, outer mesh shape: %s', inner_mesh_shape, outer_mesh_shape
+                "Inner mesh shape: %s, outer mesh shape: %s", inner_mesh_shape, outer_mesh_shape
             )
         mesh = Mesh(
             create_hybrid_device_mesh(inner_mesh_shape, outer_mesh_shape),
@@ -100,20 +100,20 @@ def qubit_sharding(mpi: bool | str = False, gpus: str | list = None, set_mesh: b
 
     nax = np.log2(ndev).astype(int)
     if 2**nax != ndev:
-        raise ValueError('Invalid ndev')
+        raise ValueError("Invalid ndev")
     axis_names = tuple(string.ascii_lowercase[:nax])
     if mpi:
-        unique_slices = set(getattr(d, 'slice_index', 0) for d in jax.devices())
+        unique_slices = set(getattr(d, "slice_index", 0) for d in jax.devices())
         num_slices = len(unique_slices)
         ndev_per_slice = ndev // num_slices
         nax_per_slice = np.log2(ndev_per_slice).astype(int)
         if 2**nax_per_slice != ndev_per_slice:
-            raise ValueError('Invalid ndev_per_slice')
+            raise ValueError("Invalid ndev_per_slice")
         inner_mesh_shape = (1,) * (nax - nax_per_slice) + (2,) * nax_per_slice
         outer_mesh_shape = (2,) * (nax - nax_per_slice) + (1,) * nax_per_slice
         if jax.process_index() == 0:
             LOG.info(
-                'Inner mesh shape: %s, outer mesh shape: %s', inner_mesh_shape, outer_mesh_shape
+                "Inner mesh shape: %s, outer mesh shape: %s", inner_mesh_shape, outer_mesh_shape
             )
         mesh = Mesh(
             create_hybrid_device_mesh(inner_mesh_shape, outer_mesh_shape),
@@ -137,7 +137,7 @@ def save_multiprocess_array(
     if (proc_id := jax.process_index()) != 0:
         comm.recv(source=proc_id - 1, tag=11)
 
-    with h5py.File(out_path, 'a', libver='latest') as out:
+    with h5py.File(out_path, "a", libver="latest") as out:
         if proc_id == 0 and dataset_name not in out:
             out.create_dataset(dataset_name, shape=array.shape, dtype=array.dtype)
         for shard in array.addressable_shards:

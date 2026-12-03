@@ -189,8 +189,8 @@ def compute_gen_eigvals(config, plaquette_energy, krylov_dim, delta_ts, num_subs
                 # krylov_matrix = jnp.tensordot(psi_sim[:kdim].conjugate(), hpsi_sim[:kdim],
                 #                               [[1], [1]])
                 # psi_matrix = jnp.tensordot(psi_sim[:kdim].conjugate(), psi_sim[:kdim], [[1], [1]])
-                krylov_matrix = jnp.einsum('ij,kj->ik', psi_sim[:kdim].conjugate(), hpsi_sim[:kdim])
-                psi_matrix = jnp.einsum('ij,kj->ik', psi_sim[:kdim].conjugate(), psi_sim[:kdim])
+                krylov_matrix = jnp.einsum("ij,kj->ik", psi_sim[:kdim].conjugate(), hpsi_sim[:kdim])
+                psi_matrix = jnp.einsum("ij,kj->ik", psi_sim[:kdim].conjugate(), psi_sim[:kdim])
                 psi_eigvals, psi_unitary = jnp.linalg.eigh(psi_matrix)
                 start_dim = jnp.searchsorted(psi_eigvals, gep_threshold)
                 psi_unitary_trunc = psi_unitary * jnp.asarray(psi_eigvals > gep_threshold)

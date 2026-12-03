@@ -58,11 +58,11 @@ def get_trotter_circuits(
         circuits = compose_trotter_circuits(
             snippets[0], snippets[1], snippets[3], snippets[5], steps
         )
-        all_circuits |= {('exp', idt, s): c for s, c in zip(steps, circuits)}
+        all_circuits |= {("exp", idt, s): c for s, c in zip(steps, circuits)}
         circuits = compose_trotter_circuits(
             snippets[0], snippets[2], snippets[4], snippets[5], steps
         )
-        all_circuits |= {('ref', idt, s): c for s, c in zip(steps, circuits)}
+        all_circuits |= {("ref", idt, s): c for s, c in zip(steps, circuits)}
     return layout, all_circuits
 
 
@@ -74,11 +74,11 @@ def submit_sampler_job(
     step: int,
     run_name: Optional[str] = None,
 ) -> str:
-    job_tags = [f'{etype}_dt{idt}_k{step}']
+    job_tags = [f"{etype}_dt{idt}_k{step}"]
     if run_name:
         job_tags.append(run_name)
-    sampler = Sampler(options={'environment': {'job_tags': job_tags}})
-    shots = getattr(parameters.runtime, f'shots_{etype}')
+    sampler = Sampler(options={"environment": {"job_tags": job_tags}})
+    shots = getattr(parameters.runtime, f"shots_{etype}")
     job = sampler.run([circuit], shots=shots)
     return job.job_id()
 

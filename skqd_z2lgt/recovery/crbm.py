@@ -29,7 +29,7 @@ class ConditionalRBM(nnx.Module):
         self.therm_steps = 100
         self.vhat_size = 100
 
-    def copy(self) -> 'ConditionalRBM':
+    def copy(self) -> "ConditionalRBM":
         model = ConditionalRBM(
             self.weights_vu.shape[1],
             self.bias_v.shape[0],
@@ -50,61 +50,61 @@ class ConditionalRBM(nnx.Module):
     def save(self, file: str | h5py.Group):
         params_state, rngs_state = map(nnx.pure, nnx.state(self, nnx.Param, ...))
         if isinstance(file, str):
-            out = h5py.File(file, 'w', libver='latest')
+            out = h5py.File(file, "w", libver="latest")
         else:
             out = file
 
-        out.create_dataset('therm_steps', data=self.therm_steps)
-        out.create_dataset('vhat_size', data=self.vhat_size)
+        out.create_dataset("therm_steps", data=self.therm_steps)
+        out.create_dataset("vhat_size", data=self.vhat_size)
 
-        params = out.create_group('params')
+        params = out.create_group("params")
         for key, value in params_state.items():
             params.create_dataset(key, data=value)
 
-        rngs = out.create_group('rngs')
-        for key, state in rngs_state['rngs'].items():
+        rngs = out.create_group("rngs")
+        for key, state in rngs_state["rngs"].items():
             group = rngs.create_group(key)
-            group.create_dataset('count', data=state['count'])
-            group.create_dataset('key', data=jax.random.key_data(state['key']))
+            group.create_dataset("count", data=state["count"])
+            group.create_dataset("key", data=jax.random.key_data(state["key"]))
 
         if isinstance(file, str):
             out.close()
 
     @staticmethod
-    def load(file: str | h5py.Group) -> 'ConditionalRBM':
+    def load(file: str | h5py.Group) -> "ConditionalRBM":
         if isinstance(file, str):
-            source = h5py.File(file, libver='latest')
+            source = h5py.File(file, libver="latest")
         else:
             source = file
 
-        params = {key: jnp.array(data[()]) for key, data in source['params'].items()}
+        params = {key: jnp.array(data[()]) for key, data in source["params"].items()}
         rngs_state = {}
-        for key, state in source['rngs'].items():
+        for key, state in source["rngs"].items():
             rngs_state[key] = {}
             try:
-                rngs_state[key]['count'] = jnp.array(state['count'][()])
+                rngs_state[key]["count"] = jnp.array(state["count"][()])
             except KeyError:
-                LOG.error('Failed to load rngs/%s/count', key)
-                rngs_state[key]['count'] = jnp.array(0, dtype=np.uint32)
+                LOG.error("Failed to load rngs/%s/count", key)
+                rngs_state[key]["count"] = jnp.array(0, dtype=np.uint32)
             try:
-                rngs_state[key]['key'] = jax.random.wrap_key_data(state['key'][()])
+                rngs_state[key]["key"] = jax.random.wrap_key_data(state["key"][()])
             except KeyError:
-                LOG.error('Failed to load rngs/%s/key', key)
-                rngs_state[key]['key'] = jnp.array([0, 0], dtype=np.uint32)
-        therm_steps = source['therm_steps'][()]
-        vhat_size = source['vhat_size'][()]
+                LOG.error("Failed to load rngs/%s/key", key)
+                rngs_state[key]["key"] = jnp.array([0, 0], dtype=np.uint32)
+        therm_steps = source["therm_steps"][()]
+        vhat_size = source["vhat_size"][()]
 
         if isinstance(file, str):
             source.close()
 
-        rngs = nnx.Rngs(**{key: state['key'] for key, state in rngs_state.items()})
+        rngs = nnx.Rngs(**{key: state["key"] for key, state in rngs_state.items()})
         for key, state in rngs_state.items():
-            getattr(rngs, key).count.value = state['count']
+            getattr(rngs, key).count.value = state["count"]
 
         model = ConditionalRBM(
-            params['weights_vu'].shape[1],
-            params['bias_v'].shape[0],
-            params['bias_h'].shape[0],
+            params["weights_vu"].shape[1],
+            params["bias_v"].shape[0],
+            params["bias_h"].shape[0],
             rngs=rngs,
         )
         for key, value in params.items():
@@ -180,14 +180,14 @@ class ConditionalRBM(nnx.Module):
         delta_e += self.bias_v
         return nnx.sigmoid(delta_e)
 
-    @nnx.jit(static_argnames=['size', 'final_state_only', 'impl', 'unroll'])
+    @nnx.jit(static_argnames=["size", "final_state_only", "impl", "unroll"])
     def gibbs_sample(
         self,
         u_state: jax.Array,
         init_v_state: jax.Array,
         size: Optional[int | tuple[int, ...]] = None,
         final_state_only: bool = False,
-        impl: str = 'tensordot',
+        impl: str = "tensordot",
         unroll: int | bool = 1,
     ) -> jax.Array:
         """MCMC sample generation."""
@@ -198,7 +198,7 @@ class ConditionalRBM(nnx.Module):
             size = (int(size),)
 
         def loop_body(v_state, cmp):
-            if impl == 'tensordot':
+            if impl == "tensordot":
                 h_state = jnp.tensordot(v_state, self.weights_hv, (-1, 1)) > cmp[0]
                 v_state = jnp.tensordot(h_state, self.weights_hv, (-1, 0)) > cmp[1]
             else:
@@ -255,7 +255,7 @@ class ConditionalRBM(nnx.Module):
             self.free_energy(u_state, vg_states), axis=0
         )
 
-    @nnx.jit(static_argnames=['size'])
+    @nnx.jit(static_argnames=["size"])
     def sample(self, u_state: jax.Array, size: Optional[int | tuple[int, ...]] = None) -> jax.Array:
         """Generate samples of v vectors.
 

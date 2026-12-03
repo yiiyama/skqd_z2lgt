@@ -33,13 +33,13 @@ def save_model(
 ):
     """Save the weight parameters of the CRBM model into file."""
     logger = logger or logging.getLogger(__name__)
-    logger.info('Saving CRBM model for dt=%f step=%d', parameters.circuit.dts[idt], step)
+    logger.info("Saving CRBM model for dt=%f step=%d", parameters.circuit.dts[idt], step)
 
-    path = Path(parameters.pkgpath) / 'crbm' / f'dt{idt}_k{step}.h5'
+    path = Path(parameters.pkgpath) / "crbm" / f"dt{idt}_k{step}.h5"
     os.makedirs(path.parent, exist_ok=True)
-    with h5py.File(path, 'w', libver='latest') as out:
+    with h5py.File(path, "w", libver="latest") as out:
         model.save(out)
-        group = out.create_group('records')
+        group = out.create_group("records")
         for key, array in records.items():
             group.create_dataset(key, data=array)
 
@@ -57,8 +57,8 @@ def load_model(
     else:
         device = jax.devices()[jax_device_id]
 
-    path = Path(parameters.pkgpath) / 'crbm' / f'dt{idt}_k{step}.h5'
-    with h5py.File(path, 'r', libver='latest') as source:
+    path = Path(parameters.pkgpath) / "crbm" / f"dt{idt}_k{step}.h5"
+    with h5py.File(path, "r", libver="latest") as source:
         with jax.default_device(device):
             model = ConditionalRBM.load(source)
             if compile_for:
@@ -84,14 +84,14 @@ def new_model(
 
 
 def best_model_cond(iepoch, records):
-    sr = records['test_success_rate']
+    sr = records["test_success_rate"]
     n_epochs = sr.shape[0]
     return jnp.all(jnp.logical_or(sr < sr[iepoch], jnp.arange(n_epochs) >= iepoch))
 
 
 def make_convergence_cond(window: int) -> Callable:
     def convergence_cond(iepoch, records):
-        sr = records['test_success_rate']
+        sr = records["test_success_rate"]
         i_best = jnp.argmax(jnp.where(jnp.arange(sr.shape[0]) < iepoch, sr, 0.0))
         return iepoch > i_best + window
 
@@ -108,17 +108,17 @@ def train_single_model(
     """Train a single CRBM model."""
     logger = logger or logging.getLogger(__name__)
     logger.info(
-        'Training CRBM model for time interval %f, Trotter step %d',
+        "Training CRBM model for time interval %f, Trotter step %d",
         parameters.circuit.dts[idt],
         step,
     )
     cparams = parameters.crbm
 
-    data = load_reco(parameters, etype='ref', idt=idt, step=step)
+    data = load_reco(parameters, etype="ref", idt=idt, step=step)
     model = new_model(parameters, idt, step)
-    loss_fn_train = partial(cd_meanloss, impl='sum', unroll=20)
-    loss_fn_test = partial(cd_meanloss, impl='tensordot', unroll=50)
-    metrics_test = {'success_rate': (nnx.metrics.Average, success_rate(parameters.skqd.num_gen))}
+    loss_fn_train = partial(cd_meanloss, impl="sum", unroll=20)
+    loss_fn_test = partial(cd_meanloss, impl="tensordot", unroll=50)
+    metrics_test = {"success_rate": (nnx.metrics.Average, success_rate(parameters.skqd.num_gen))}
 
     optax_fn = optax.adamw(learning_rate=cparams.learning_rate, weight_decay=cparams.weight_decay)
     convergence_cond = make_convergence_cond(cparams.convergence_window)
@@ -146,7 +146,7 @@ def train_single_model(
     return best_model, records
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     import argparse
     import sys
     import time
@@ -155,36 +155,36 @@ if __name__ == '__main__':
     from skqd_z2lgt.orchestration.open_output import open_output
 
     parser = argparse.ArgumentParser()
-    parser.add_argument('pkgpath')
-    parser.add_argument('--mpi', action='store_true')
-    parser.add_argument('--idt')
-    parser.add_argument('--step')
-    parser.add_argument('--gpu')
-    parser.add_argument('--profile')
-    parser.add_argument('--log-level', default='INFO')
+    parser.add_argument("pkgpath")
+    parser.add_argument("--mpi", action="store_true")
+    parser.add_argument("--idt")
+    parser.add_argument("--step")
+    parser.add_argument("--gpu")
+    parser.add_argument("--profile")
+    parser.add_argument("--log-level", default="INFO")
     options = parser.parse_args()
 
     logging.basicConfig(
         level=getattr(logging, options.log_level.upper()),
-        format='%(asctime)s [%(name)s] %(levelname)s: %(message)s',
-        datefmt='%Y-%m-%d %H:%M:%S',
+        format="%(asctime)s [%(name)s] %(levelname)s: %(message)s",
+        datefmt="%Y-%m-%d %H:%M:%S",
         stream=sys.stdout,
     )
-    if jobid := os.getenv('PBS_JOBID'):
-        print(f'PBS JOBID {jobid} started at {time.asctime()}')
+    if jobid := os.getenv("PBS_JOBID"):
+        print(f"PBS JOBID {jobid} started at {time.asctime()}")
 
     if options.gpu:
-        os.environ['CUDA_VISIBLE_DEVICES'] = options.gpu
-    os.environ['XLA_PYTHON_CLIENT_PREALLOCATE'] = 'false'
-    jax.config.update('jax_enable_x64', True)
+        os.environ["CUDA_VISIBLE_DEVICES"] = options.gpu
+    os.environ["XLA_PYTHON_CLIENT_PREALLOCATE"] = "false"
+    jax.config.update("jax_enable_x64", True)
 
     parameters = open_output(options.pkgpath)
 
     if options.idt:
-        idts = list(map(int, options.idt.split(',')))
-        steps = list(map(int, options.step.split(',')))
+        idts = list(map(int, options.idt.split(",")))
+        steps = list(map(int, options.step.split(",")))
         if len(idts) != len(steps):
-            raise ValueError('Lengths of idt and step lists do not match')
+            raise ValueError("Lengths of idt and step lists do not match")
         task_specs = list(zip(idts, steps))
     else:
         idts = list(range(len(parameters.circuit.dts)))
@@ -197,14 +197,14 @@ if __name__ == '__main__':
         comm = MPI.COMM_WORLD
         task_specs = [task_specs[comm.Get_rank()]]
 
-    if options.gpu and ',' in options.gpu:
+    if options.gpu and "," in options.gpu:
         from concurrent.futures import ThreadPoolExecutor
 
         def train_in_thread(idev, idt, step):
             with jax.default_device(jax.devices()[idev]):
                 train_single_model(parameters, idt, step)
 
-        ndev = len(options.gpu.split(','))
+        ndev = len(options.gpu.split(","))
         futures = []
         with ThreadPoolExecutor(max_workers=ndev) as executor:
             for itask, (idt, step) in enumerate(task_specs):

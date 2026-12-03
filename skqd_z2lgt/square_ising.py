@@ -20,11 +20,11 @@ def make_primal_graph(nx, ny, charges):
         )
 
     if charges:
-        sx, sy = map(int, charges[0].split(','))
-        tx, ty = map(int, charges[1].split(','))
+        sx, sy = map(int, charges[0].split(","))
+        tx, ty = map(int, charges[1].split(","))
         paths = rx.all_shortest_paths(primal_graph, nvx * sy + sx, nvx * ty + tx)
         if len(paths) != 1:
-            raise ValueError('Shortest path is not unique between the charges')
+            raise ValueError("Shortest path is not unique between the charges")
 
         for vs, vt in zip(paths[0][:-1], paths[0][1:]):
             primal_graph.update_edge(vs, vt, 1.0)

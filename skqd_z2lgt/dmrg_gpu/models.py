@@ -69,12 +69,12 @@ def dual_problem(
     """Dual Ising Hamiltonian on the active plaquettes (exactly what SKQD diagonalizes)."""
     dual = lattice.plaquette_dual(link_state)
     hamiltonian = dual.make_hamiltonian(plaquette_energy)
-    plaquettes = lattice.graph.attrs['plaquettes']
+    plaquettes = lattice.graph.attrs["plaquettes"]
     positions = np.array(
         [plaquettes[pid].position for pid in lattice.active_plaquette_ids], dtype=float
     )
     return LGTProblem(
-        name='dual',
+        name="dual",
         num_qubits=hamiltonian.num_qubits,
         hamiltonian=hamiltonian,
         penalty_terms=[],
@@ -108,7 +108,7 @@ def primal_problem(
     if lattice.num_active_plaquettes != lattice.num_plaquettes:
         # Inactive plaquettes give additional conserved fluxes that the dual model fixes through
         # the base link state; these would need extra (nonlocal) penalty terms here.
-        raise NotImplementedError('Primal penalty DMRG with inactive plaquettes is not supported')
+        raise NotImplementedError("Primal penalty DMRG with inactive plaquettes is not supported")
 
     hamiltonian = lattice.make_hamiltonian(plaquette_energy)
     supports, targets = gauss_law(lattice, link_state)
@@ -116,14 +116,14 @@ def primal_problem(
     if penalty != 0.0:
         for qubits, target in zip(supports, targets):
             penalty_terms.append((0.5 * penalty, {}))
-            penalty_terms.append((-0.5 * penalty * target, {q: 'Z' for q in qubits}))
+            penalty_terms.append((-0.5 * penalty * target, {q: "Z" for q in qubits}))
 
-    links = lattice.graph.attrs['links']
+    links = lattice.graph.attrs["links"]
     positions = np.zeros((lattice.num_links, 2))
     for lid in lattice.link_ids:
         positions[lattice._lid_to_bit[lid]] = links[lid].position  # pylint: disable=protected-access
     return LGTProblem(
-        name='primal',
+        name="primal",
         num_qubits=hamiltonian.num_qubits,
         hamiltonian=hamiltonian,
         penalty_terms=penalty_terms,

@@ -62,19 +62,19 @@ def make_step_circuits(
             circuit.x(link_qubits[link_ids[idx]])
     circuits.append(pm.run(circuit))
 
-    dt = Parameter('delta_t')
+    dt = Parameter("delta_t")
 
     # Trotter single
     circuit = circuit.copy_empty_like()
     circuit.compose(lattice.electric_evolution(0.5 * delta_t), inplace=True)
-    circuit.compose(lattice.magnetic_evolution(plaquette_energy, dt, basis_2q='cz'), inplace=True)
+    circuit.compose(lattice.magnetic_evolution(plaquette_energy, dt, basis_2q="cz"), inplace=True)
     circuit.compose(lattice.electric_evolution(0.5 * delta_t), inplace=True)
     circuits.append(pm.run(circuit).assign_parameters({dt: delta_t}))
 
     # Identity single
     circuit = circuit.copy_empty_like()
     circuit.compose(lattice.electric_evolution(0.5 * delta_t), inplace=True)
-    circuit.compose(lattice.magnetic_evolution(plaquette_energy, dt, basis_2q='cz'), inplace=True)
+    circuit.compose(lattice.magnetic_evolution(plaquette_energy, dt, basis_2q="cz"), inplace=True)
     circuit.compose(lattice.electric_evolution(-0.5 * delta_t), inplace=True)
     circuits.append(pm.run(circuit).assign_parameters({dt: 0.0}))
 
@@ -164,10 +164,10 @@ def trim_idle_qubits(circuit, layin_map: Optional[dict[int, int] | list[int]] = 
     """Re-logicalize a transpiled circuit by trimming idle qubits."""
     if not layin_map:
         if circuit.layout is None:
-            raise ValueError('layin_map is required for a circuit without layout')
+            raise ValueError("layin_map is required for a circuit without layout")
 
         init_layout = circuit.layout.initial_layout
-        qreg = next(reg for reg in init_layout._regs if reg.name != 'ancilla')
+        qreg = next(reg for reg in init_layout._regs if reg.name != "ancilla")
         layin_map = {}
         for pq, qubit in init_layout.get_physical_bits().items():
             try:

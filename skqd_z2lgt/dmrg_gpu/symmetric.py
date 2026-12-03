@@ -70,7 +70,7 @@ class GaussLawChain:
         self.target = int(target)
         nsites = len(self.masks)
         if np.bitwise_or.reduce(self.masks) >= 2**62:
-            raise ValueError('At most 62 vertices are supported')
+            raise ValueError("At most 62 vertices are supported")
 
         # Vertices closed (all links placed) after bond j, and not yet started before bond j
         first = {}
@@ -99,7 +99,7 @@ class GaussLawChain:
             backward.insert(0, prv[(prv & self.unstarted[site]) == 0])
         self.allowed = [np.intersect1d(f, b) for f, b in zip(forward, backward)]
         if any(len(a) == 0 for a in self.allowed):
-            raise ValueError('Target charge configuration is not reachable (odd total charge?)')
+            raise ValueError("Target charge configuration is not reachable (odd total charge?)")
 
     @property
     def num_sites(self) -> int:
@@ -126,14 +126,14 @@ def operator_charges(bond_keys: list[list], masks: np.ndarray) -> list[np.ndarra
     for keys in bond_keys:
         delta = np.zeros(len(keys), dtype=np.int64)
         for ikey, key in enumerate(keys):
-            if key in (('start',), ('final',)):
+            if key in (("start",), ("final",)):
                 continue
             # Open-term keys are ('start', (site, op), (site, op), ...)
             for item in key:
                 if not isinstance(item, tuple):
                     continue
                 site, op = item
-                if op == 'X':
+                if op == "X":
                     delta[ikey] ^= masks[site]
         deltas.append(delta)
     return deltas
@@ -148,7 +148,7 @@ class SymmetricMPS:
         self.tensors = tensors
 
     @classmethod
-    def random(cls, chain: GaussLawChain, block_dim: int = 1, seed: int = 0) -> 'SymmetricMPS':
+    def random(cls, chain: GaussLawChain, block_dim: int = 1, seed: int = 0) -> "SymmetricMPS":
         """Random state with every allowed label present, right-canonicalized."""
         rng = np.random.default_rng(seed)
         bonds = []
@@ -173,7 +173,7 @@ class SymmetricMPS:
     @classmethod
     def from_bits(
         cls, chain: GaussLawChain, bits: np.ndarray, noise: float = 0.0, seed: int = 0
-    ) -> 'SymmetricMPS':
+    ) -> "SymmetricMPS":
         """Basis state (in chain order), optionally with all other allowed labels added at weight
         ~noise so that the two-site update can populate them."""
         mps = cls.random(chain, block_dim=1, seed=seed)
@@ -335,7 +335,7 @@ def _density_matrix_corrections(
     (columns)."""
     ncols = theta.shape[2] * theta.shape[4]
     corr: dict = {}
-    if direction == 'right':
+    if direction == "right":
         tl_cache = {}
         for b, elems in w1_by_b.items():
             proj = xp.zeros_like(theta)  # (bra i', bra s', t, X, z)
@@ -374,8 +374,8 @@ def _split_block(mat, direction: str, method: str, correction=None):
     """Return (s^2 on host, isometry, carry) with mat = iso @ carry ('right') or carry @ iso
     ('left'), ordered by decreasing singular value. With a density-matrix correction the
     decomposition is done on the corrected reduced density matrix."""
-    if correction is not None or method == 'eigh':
-        if direction == 'right':
+    if correction is not None or method == "eigh":
+        if direction == "right":
             rho = mat @ mat.T + (correction if correction is not None else 0.0)
             evals, vecs = xp.linalg.eigh(rho)
             vecs = vecs[:, ::-1]
@@ -386,7 +386,7 @@ def _split_block(mat, direction: str, method: str, correction=None):
         return np.clip(xp.asnumpy(evals)[::-1], 0.0, None), vecs.T, mat @ vecs
     u, s, vh = xp.linalg.svd(mat, full_matrices=False)
     s2 = xp.asnumpy(s) ** 2
-    if direction == 'right':
+    if direction == "right":
         return s2, u, s[:, None] * vh
     return s2, vh, u * s[None, :]
 
@@ -398,7 +398,7 @@ def symmetric_two_site_dmrg(
     mps: SymmetricMPS,
     sweeps: Sweeps,
     lanczos_tol: float = 1.0e-10,
-    svd_method: str = 'svd',
+    svd_method: str = "svd",
     energy_tol: Optional[float] = None,
     min_sweeps: int = 2,
     callback: Optional[Callable[[SweepRecord], None]] = None,
@@ -433,7 +433,7 @@ def symmetric_two_site_dmrg(
     # Two-site channels: M[a, c, u, v, s, t] = sum_b W1[a, b, u, s] W2[b, c, v, t]
     pair_channels = []
     for site in range(nsites - 1):
-        comb = np.einsum('abus,bcvt->acuvst', mpo_host[site], mpo_host[site + 1])
+        comb = np.einsum("abus,bcvt->acuvst", mpo_host[site], mpo_host[site + 1])
         nz = np.nonzero(np.abs(comb).reshape(comb.shape[0], comb.shape[1], -1).max(axis=2))
         pair_channels.append([(int(a), int(c), xp.asarray_dev(comb[a, c])) for a, c in zip(*nz)])
 
@@ -465,7 +465,7 @@ def symmetric_two_site_dmrg(
         max_err = 0.0
         energy = None
         bonds_seq = list(range(nsites - 1)) + list(range(nsites - 2, -1, -1))
-        directions = ['right'] * (nsites - 1) + ['left'] * (nsites - 1)
+        directions = ["right"] * (nsites - 1) + ["left"] * (nsites - 1)
         for site, direction in zip(bonds_seq, directions):
             left, right = mps.bonds[site], mps.bonds[site + 2]
             mid_labels = chain.allowed[site + 1]
@@ -546,7 +546,7 @@ def symmetric_two_site_dmrg(
 
             all_s2 = np.concatenate([b[2] for b in blocks])
             block_of = np.concatenate([np.full(len(b[2]), ib) for ib, b in enumerate(blocks)])
-            order = np.argsort(-all_s2, kind='stable')
+            order = np.argsort(-all_s2, kind="stable")
             s2_sorted = all_s2[order]
             total = s2_sorted.sum()
             tail = np.concatenate([np.cumsum(s2_sorted[::-1])[::-1], [0.0]]) / total
@@ -564,7 +564,7 @@ def symmetric_two_site_dmrg(
             new_a1 = xp.zeros((left.size, 2, left.pad, dpad), dtype=xp.dtype)
             new_a2 = xp.zeros((new_bond.size, 2, dpad, dr_pad), dtype=xp.dtype)
             for inew, ((m, rows, _, iso, carry), k) in enumerate(kept):
-                if direction == 'right':
+                if direction == "right":
                     row_part, col_part = iso[:, :k], carry[:k]
                 else:
                     row_part, col_part = carry[:, :k], iso[:k]
@@ -574,7 +574,7 @@ def symmetric_two_site_dmrg(
                     new_a1[i, s, :d, :k] = row_part[offset : offset + d]
                     offset += d
                 new_a2[inew, :, :k, :] = col_part.reshape(k, 2, dr_pad).transpose(1, 0, 2)
-            if direction == 'right':
+            if direction == "right":
                 new_a2 /= xp.linalg.norm(new_a2)
             else:
                 new_a1 /= xp.linalg.norm(new_a1)
@@ -582,7 +582,7 @@ def symmetric_two_site_dmrg(
             mps.tensors[site] = new_a1
             mps.tensors[site + 1] = new_a2
 
-            if direction == 'right':
+            if direction == "right":
                 lenvs[site + 1] = update_left_sym(
                     lenvs[site],
                     perm(site),
@@ -621,7 +621,7 @@ def symmetric_two_site_dmrg(
         result.history.append(record)
         result.energy = energy
         LOG.info(
-            'sym sweep %d maxdim %d E=%.12f bond=%d labels<=%d trunc=%.2e (%.1fs)',
+            "sym sweep %d maxdim %d E=%.12f bond=%d labels<=%d trunc=%.2e (%.1fs)",
             isweep,
             params.maxdim,
             energy,

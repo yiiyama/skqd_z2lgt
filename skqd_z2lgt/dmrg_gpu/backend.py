@@ -38,8 +38,8 @@ class ArrayBackend:
                     # Route tensordot/einsum through cuTENSOR when it is installed
                     from cupy._core import _accelerator
 
-                    _accelerator.set_routine_accelerators(['cutensor', 'cub'])
-                    _accelerator.set_reduction_accelerators(['cub'])
+                    _accelerator.set_routine_accelerators(["cutensor", "cub"])
+                    _accelerator.set_reduction_accelerators(["cub"])
                 except Exception:  # pylint: disable=broad-except
                     pass
                 self._module = cp

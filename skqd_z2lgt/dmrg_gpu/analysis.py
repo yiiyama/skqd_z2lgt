@@ -27,7 +27,7 @@ def _linear_fit(x: np.ndarray, y: np.ndarray, npoints: int) -> dict:
     if len(x) < 2 or np.ptp(x) == 0.0:
         return {}
     slope, intercept = np.polyfit(x, y, 1)
-    return {'energy': float(intercept), 'slope': float(slope), 'x': x.tolist(), 'y': y.tolist()}
+    return {"energy": float(intercept), "slope": float(slope), "x": x.tolist(), "y": y.tolist()}
 
 
 def extrapolate(history: list, npoints: int = 4) -> dict:
@@ -41,21 +41,21 @@ def extrapolate(history: list, npoints: int = 4) -> dict:
     """
     points = extrapolation_points(history)
     result: dict = {
-        'energy_best': float(min(rec.energy for rec in history)),
-        'npoints': len(points),
+        "energy_best": float(min(rec.energy for rec in history)),
+        "npoints": len(points),
     }
     if len(points) < 2:
         return result
     energies = np.array([rec.energy for rec in points])
     trunc = np.array([rec.max_trunc_err for rec in points])
     if fit := _linear_fit(trunc, energies, npoints):
-        result['truncation'] = fit
+        result["truncation"] = fit
     variances = [rec.variance for rec in points]
     if all(v is not None for v in variances):
         if fit := _linear_fit(np.array(variances, dtype=float), energies, npoints):
-            result['variance'] = fit
-    best_fit: Optional[dict] = result.get('variance') or result.get('truncation')
+            result["variance"] = fit
+    best_fit: Optional[dict] = result.get("variance") or result.get("truncation")
     if best_fit:
-        result['energy_extrapolated'] = best_fit['energy']
-        result['error'] = abs(result['energy_best'] - best_fit['energy'])
+        result["energy_extrapolated"] = best_fit["energy"]
+        result["error"] = abs(result["energy_best"] - best_fit["energy"])
     return result

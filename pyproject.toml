@@ -51,4 +51,4 @@ extend-exclude = ["skqd_z2lgt/not_used"]
 select = ["E", "F", "I"]
 
 [tool.ruff.format]
-quote-style = "preserve"
+quote-style = "double"

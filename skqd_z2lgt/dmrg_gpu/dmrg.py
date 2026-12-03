@@ -30,7 +30,7 @@ LOG = logging.getLogger(__name__)
 def product_mps(
     bits: np.ndarray | None = None,
     num_sites: int | None = None,
-    state: str = 'zero',
+    state: str = "zero",
     noise: float = 0.0,
     seed: int = 0,
 ) -> list:
@@ -45,7 +45,7 @@ def product_mps(
     if bits is not None:
         vecs = [np.eye(2)[int(b)] + noise * rng.normal(size=2) for b in bits]
         vecs = [v / np.linalg.norm(v) for v in vecs]
-    elif state == 'plus':
+    elif state == "plus":
         vecs = [np.full(2, np.sqrt(0.5))] * num_sites
     else:
         vecs = [np.eye(2)[0]] * num_sites
@@ -253,8 +253,8 @@ def truncated_split(
     theta,
     maxdim: int,
     cutoff: float,
-    method: str = 'svd',
-    direction: str = 'right',
+    method: str = "svd",
+    direction: str = "right",
     correction=None,
     mindim: int = 1,
 ):
@@ -270,16 +270,16 @@ def truncated_split(
     values). A ``correction`` (White's density-matrix perturbation) is added to the reduced density
     matrix of the side being kept as an isometry and forces the eigh path.
     """
-    if method == 'svd' and correction is None:
+    if method == "svd" and correction is None:
         u, s, vh = xp.linalg.svd(theta, full_matrices=False)
         s2 = xp.asnumpy(s) ** 2
         keep, trunc_err = _num_kept(s2, maxdim, cutoff, mindim)
         s = s[:keep] / xp.linalg.norm(s[:keep])
-        if direction == 'right':
+        if direction == "right":
             return u[:, :keep], s[:, None] * vh[:keep], trunc_err
         return u[:, :keep] * s[None, :], vh[:keep], trunc_err
 
-    rho = theta @ theta.T if direction == 'right' else theta.T @ theta
+    rho = theta @ theta.T if direction == "right" else theta.T @ theta
     if correction is not None:
         rho = rho + correction
     evals, evecs = xp.linalg.eigh(rho)
@@ -287,7 +287,7 @@ def truncated_split(
     s2 = np.clip(xp.asnumpy(evals)[::-1], 0.0, None)
     keep, trunc_err = _num_kept(s2, maxdim, cutoff, mindim)
     basis = evecs[:, :keep]
-    if direction == 'right':
+    if direction == "right":
         right = basis.T @ theta
         return basis, right / xp.linalg.norm(right), trunc_err
     left = theta @ basis
@@ -305,7 +305,7 @@ def _num_kept(s2: np.ndarray, maxdim: int, cutoff: float, mindim: int = 1) -> tu
 def density_matrix_correction(theta, lenv, w1, w2, renv, direction: str, noise: float):
     """White's density-matrix perturbation noise * sum_b (H_b theta)(H_b theta)^T / norm for the
     side kept as an isometry, with H_b the MPO half-system operators acting on that side."""
-    if direction == 'right':
+    if direction == "right":
         tmp = xp.tensordot(lenv, theta, axes=([2], [0]))  # (al, a, t1, t2, kr)
         tmp = xp.tensordot(tmp, w1, axes=([1, 2], [0, 3]))  # (al, t2, kr, b, s1)
         tmp = tmp.transpose(0, 4, 3, 1, 2)  # (al, s1, b, t2, kr)
@@ -350,7 +350,7 @@ def two_site_dmrg(
     mps: list,
     sweeps: Sweeps,
     lanczos_tol: float = 1.0e-10,
-    svd_method: str = 'svd',
+    svd_method: str = "svd",
     energy_tol: Optional[float] = None,
     min_sweeps: int = 2,
     callback: Optional[Callable[[SweepRecord], None]] = None,
@@ -430,7 +430,7 @@ def two_site_dmrg(
         max_err = 0.0
         energy = None
         bonds = list(range(nsites - 1)) + list(range(nsites - 2, -1, -1))
-        directions = ['right'] * (nsites - 1) + ['left'] * (nsites - 1)
+        directions = ["right"] * (nsites - 1) + ["left"] * (nsites - 1)
         for site, direction in zip(bonds, directions):
             theta = xp.tensordot(mps[site], mps[site + 1], axes=([2], [0]))
             dl, dr = theta.shape[0], theta.shape[3]
@@ -467,7 +467,7 @@ def two_site_dmrg(
             keep = left.shape[1]
             mps[site] = left.reshape(dl, 2, keep)
             mps[site + 1] = right.reshape(keep, 2, dr)
-            if direction == 'right':
+            if direction == "right":
                 lenvs[site + 1] = update_left(lenvs[site], mps[site], mpo[site], mps[site])
                 for psi, olenv in zip(others, olenvs):
                     olenv[site + 1] = overlap_left(olenv[site], mps[site], psi[site])
@@ -494,7 +494,7 @@ def two_site_dmrg(
         result.history.append(record)
         result.energy = energy
         LOG.info(
-            'sweep %d maxdim %d cutoff %.0e noise %.0e E=%.12f bond=%d trunc=%.2e var=%s (%.1fs)',
+            "sweep %d maxdim %d cutoff %.0e noise %.0e E=%.12f bond=%d trunc=%.2e var=%s (%.1fs)",
             isweep,
             params.maxdim,
             params.cutoff,
@@ -502,7 +502,7 @@ def two_site_dmrg(
             energy,
             record.max_bond,
             max_err,
-            'n/a' if variance is None else f'{variance:.2e}',
+            "n/a" if variance is None else f"{variance:.2e}",
             record.seconds,
         )
         if callback is not None:

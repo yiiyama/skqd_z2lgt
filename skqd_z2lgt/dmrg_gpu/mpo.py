@@ -14,9 +14,9 @@ from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import reverse_cuthill_mckee
 
 PAULI = {
-    'I': np.eye(2),
-    'X': np.array([[0.0, 1.0], [1.0, 0.0]]),
-    'Z': np.array([[1.0, 0.0], [0.0, -1.0]]),
+    "I": np.eye(2),
+    "X": np.array([[0.0, 1.0], [1.0, 0.0]]),
+    "Z": np.array([[1.0, 0.0], [0.0, -1.0]]),
 }
 
 Term = tuple[float, dict[int, str]]
@@ -31,22 +31,22 @@ def pauli_terms(operator: SparsePauliOp, atol: float = 1.0e-12) -> list[Term]:
     terms = []
     for pauli, coeff in zip(operator.paulis, operator.coeffs):
         if abs(coeff.imag) > atol:
-            raise ValueError(f'Complex coefficient {coeff} for {pauli}')
+            raise ValueError(f"Complex coefficient {coeff} for {pauli}")
         if np.any(pauli.x & pauli.z):
-            raise ValueError(f'Y operators are not supported: {pauli}')
-        ops = {int(q): 'X' for q in np.nonzero(pauli.x)[0]}
-        ops.update({int(q): 'Z' for q in np.nonzero(pauli.z)[0]})
+            raise ValueError(f"Y operators are not supported: {pauli}")
+        ops = {int(q): "X" for q in np.nonzero(pauli.x)[0]}
+        ops.update({int(q): "Z" for q in np.nonzero(pauli.z)[0]})
         # SparsePauliOp may carry a phase on the Pauli itself
         sign = (-1j) ** pauli.phase
         value = coeff * sign
         if abs(value.imag) > atol:
-            raise ValueError(f'Complex term {value} for {pauli}')
+            raise ValueError(f"Complex term {value} for {pauli}")
         terms.append((float(value.real), ops))
     return terms
 
 
 def site_order(
-    terms: list[Term], num_sites: int, method: str = 'snake', positions: Optional[np.ndarray] = None
+    terms: list[Term], num_sites: int, method: str = "snake", positions: Optional[np.ndarray] = None
 ) -> np.ndarray:
     """Return order[k] = qubit placed at MPS site k.
 
@@ -56,22 +56,22 @@ def site_order(
     - 'rcm': reverse Cuthill-McKee on the interaction graph (geometry-free bandwidth reduction).
     - 'natural': qubit order.
     """
-    if method == 'natural':
+    if method == "natural":
         return np.arange(num_sites)
-    if method.startswith('snake') and positions is None:
-        method = 'rcm'
-    if method == 'snake':
-        candidates = [snake_order(positions, 'rows'), snake_order(positions, 'columns')]
+    if method.startswith("snake") and positions is None:
+        method = "rcm"
+    if method == "snake":
+        candidates = [snake_order(positions, "rows"), snake_order(positions, "columns")]
         return min(
             candidates,
             key=lambda order: (cut_sizes(terms, order).max(), cut_sizes(terms, order).mean()),
         )
-    if method == 'snake-rows':
-        return snake_order(positions, 'rows')
-    if method == 'snake-columns':
-        return snake_order(positions, 'columns')
-    if method != 'rcm':
-        raise ValueError(f'Unknown ordering {method}')
+    if method == "snake-rows":
+        return snake_order(positions, "rows")
+    if method == "snake-columns":
+        return snake_order(positions, "columns")
+    if method != "rcm":
+        raise ValueError(f"Unknown ordering {method}")
 
     rows, cols = [], []
     for _, ops in terms:
@@ -84,7 +84,7 @@ def site_order(
     return np.asarray(reverse_cuthill_mckee(adjacency, symmetric_mode=True), dtype=int)
 
 
-def snake_order(positions: np.ndarray, direction: str = 'rows') -> np.ndarray:
+def snake_order(positions: np.ndarray, direction: str = "rows") -> np.ndarray:
     """Boustrophedon ordering of sites with 2D positions.
 
     direction='rows': sites are grouped into rows of equal y (rounded to half units, which separates
@@ -92,14 +92,14 @@ def snake_order(positions: np.ndarray, direction: str = 'rows') -> np.ndarray:
     are traversed in x alternately left-to-right and right-to-left. 'columns' swaps x and y.
     """
     positions = np.asarray(positions, dtype=float)
-    stripe_axis = 1 if direction == 'rows' else 0
+    stripe_axis = 1 if direction == "rows" else 0
     stripe = np.round(positions[:, stripe_axis] * 2.0) / 2.0
     along = positions[:, 1 - stripe_axis]
     order = []
     for istripe, value in enumerate(np.unique(stripe)):
         members = np.nonzero(stripe == value)[0]
         sign = 1.0 if istripe % 2 == 0 else -1.0
-        order.extend(members[np.argsort(sign * along[members], kind='stable')])
+        order.extend(members[np.argsort(sign * along[members], kind="stable")])
     return np.array(order, dtype=int)
 
 
@@ -144,22 +144,22 @@ def automaton_mpo(terms: list[Term], num_sites: int) -> tuple[list[np.ndarray], 
     state records which operators have been placed, it has a definite symmetry charge, which is
     what the block-sparse (symmetric) DMRG needs; SVD compression would mix states and lose it.
     """
-    start, final = ('start',), ('final',)
+    start, final = ("start",), ("final",)
     # Per site: (src, dst) -> op for automaton moves that do not complete a term, and
     # src -> [(op, coeff), ...] for moves into 'final'
-    moves = [{(start, start): 'I', (final, final): 'I'} for _ in range(num_sites)]
+    moves = [{(start, start): "I", (final, final): "I"} for _ in range(num_sites)]
     closes = [dict() for _ in range(num_sites)]
 
     for coeff, ops in terms:
         if not ops:
             # Constant offset, attached to site 0
-            closes[0].setdefault(start, []).append(('I', coeff))
+            closes[0].setdefault(start, []).append(("I", coeff))
             continue
         sites = sorted(ops)
         key = start
         for site in range(sites[0], sites[-1]):
-            op = ops.get(site, 'I')
-            new_key = key + ((site, op),) if op != 'I' else key
+            op = ops.get(site, "I")
+            new_key = key + ((site, op),) if op != "I" else key
             moves[site][(key, new_key)] = op
             key = new_key
         closes[sites[-1]].setdefault(key, []).append((ops[sites[-1]], coeff))
@@ -202,9 +202,9 @@ def automaton_mpo(terms: list[Term], num_sites: int) -> tuple[list[np.ndarray], 
 
 
 def _state_sort_key(key):
-    if key == ('start',):
+    if key == ("start",):
         return (0, ())
-    if key == ('final',):
+    if key == ("final",):
         return (2, ())
     return (1, key)
 
@@ -246,7 +246,7 @@ def mpo_to_dense(mpo: list[np.ndarray]) -> np.ndarray:
     result = result[0]  # (w, d, d)
     for tensor in mpo[1:]:
         # result (w, D, D), tensor (w, w', d, d)
-        result = np.einsum('aij,abkl->bikjl', result, tensor)
+        result = np.einsum("aij,abkl->bikjl", result, tensor)
         w = result.shape[0]
         dim = result.shape[1] * result.shape[2]
         result = result.reshape(w, dim, dim)
@@ -260,7 +260,7 @@ def terms_to_dense(terms: list[Term], num_sites: int) -> np.ndarray:
     for coeff, ops in terms:
         mat = np.eye(1)
         for site in range(num_sites):
-            mat = np.kron(mat, PAULI[ops.get(site, 'I')])
+            mat = np.kron(mat, PAULI[ops.get(site, "I")])
         matrix += coeff * mat
     return matrix
 

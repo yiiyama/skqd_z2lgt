@@ -17,12 +17,12 @@ from dataclasses import dataclass, field, fields
 from typing import Any, Optional
 
 PARAMETERS = {
-    'maxdim': int,
-    'mindim': int,
-    'cutoff': float,
-    'noise': float,
-    'krylovdim': int,
-    'maxiter': int,
+    "maxdim": int,
+    "mindim": int,
+    "cutoff": float,
+    "noise": float,
+    "krylovdim": int,
+    "maxiter": int,
 }
 
 
@@ -62,13 +62,13 @@ class Sweeps:
 
     def __post_init__(self):
         if self.nsweeps < 1:
-            raise ValueError('nsweeps must be positive')
+            raise ValueError("nsweeps must be positive")
         for name, cast in PARAMETERS.items():
             value = getattr(self, name)
             if not isinstance(value, (list, tuple)):
                 value = [value]
             if len(value) == 0:
-                raise ValueError(f'Empty sweep parameter {name}')
+                raise ValueError(f"Empty sweep parameter {name}")
             setattr(self, name, [cast(v) for v in value])
 
     def __len__(self) -> int:
@@ -83,21 +83,21 @@ class Sweeps:
         return (self[isweep] for isweep in range(self.nsweeps))
 
     @classmethod
-    def from_table(cls, table: str, nsweeps: Optional[int] = None, **defaults) -> 'Sweeps':
+    def from_table(cls, table: str, nsweeps: Optional[int] = None, **defaults) -> "Sweeps":
         """Build from a whitespace-separated table with a header row of parameter names."""
         rows = [
             line.split()
             for line in table.strip().splitlines()
-            if line.strip() and not line.strip().startswith('#')
+            if line.strip() and not line.strip().startswith("#")
         ]
         header, rows = rows[0], rows[1:]
         if unknown := set(header) - set(PARAMETERS):
-            raise ValueError(f'Unknown sweep parameter(s) {unknown}')
+            raise ValueError(f"Unknown sweep parameter(s) {unknown}")
         columns = {name: [row[icol] for row in rows] for icol, name in enumerate(header)}
         return cls(nsweeps=nsweeps or len(rows), **defaults, **columns)
 
     @classmethod
-    def from_config(cls, conf: Any) -> 'Sweeps':
+    def from_config(cls, conf: Any) -> "Sweeps":
         """Build from a Sweeps, a table string, or a dict (e.g. a yaml section) of the fields.
 
         A dict may contain a 'table' entry; other entries are defaults / overrides. Without
@@ -108,23 +108,23 @@ class Sweeps:
         if isinstance(conf, str):
             return cls.from_table(conf)
         conf = dict(conf)
-        if 'table' in conf:
-            return cls.from_table(conf.pop('table'), **conf)
-        if 'nsweeps' not in conf:
+        if "table" in conf:
+            return cls.from_table(conf.pop("table"), **conf)
+        if "nsweeps" not in conf:
             lengths = [len(v) for k, v in conf.items() if k in PARAMETERS and isinstance(v, list)]
-            conf['nsweeps'] = max(lengths, default=1)
+            conf["nsweeps"] = max(lengths, default=1)
         return cls(**conf)
 
     def to_dict(self) -> dict:
         return {f.name: getattr(self, f.name) for f in fields(self)}
 
     def __str__(self) -> str:
-        lines = ['sweep ' + ' '.join(f'{name:>9}' for name in PARAMETERS)]
+        lines = ["sweep " + " ".join(f"{name:>9}" for name in PARAMETERS)]
         for isweep, params in enumerate(self):
             lines.append(
-                f'{isweep:5d} ' + ' '.join(f'{getattr(params, name):>9.3g}' for name in PARAMETERS)
+                f"{isweep:5d} " + " ".join(f"{getattr(params, name):>9.3g}" for name in PARAMETERS)
             )
-        return '\n'.join(lines)
+        return "\n".join(lines)
 
 
 def _entry(values: list, isweep: int):

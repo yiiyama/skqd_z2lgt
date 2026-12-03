@@ -26,7 +26,7 @@ def make_train_fn(grad_fn, metric_fns):
         model, optimizer, metrics = carry
         u_batch, v_batch = data
         loss, grads = grad_fn(model, u_batch, v_batch)
-        updates = {'loss': loss.astype(np.float32)}
+        updates = {"loss": loss.astype(np.float32)}
         for name, fn in metric_fns.items():
             updates[name] = fn(model, u_batch, v_batch, updates).astype(np.float32)
         metrics.update(**updates)
@@ -52,7 +52,7 @@ def make_test_fn(loss_fn, metric_fns):
     def compute_batch(carry, data):
         u_batch, v_batch = data
         model, metrics = carry
-        updates = {'loss': loss_fn(model, u_batch, v_batch).astype(np.float32)}
+        updates = {"loss": loss_fn(model, u_batch, v_batch).astype(np.float32)}
         for name, fn in metric_fns.items():
             updates[name] = fn(model, u_batch, v_batch, updates).astype(np.float32)
         metrics.update(**updates)
@@ -81,7 +81,7 @@ def make_train_loop(
         iepoch, best_model = val[:2]
         records, model, optimizer, metrics_train, metrics_test, data, data_test, rngs = val[2:]
         if LOG.getEffectiveLevel() <= logging.INFO:
-            jax.debug.print('Starting epoch {}/{}', iepoch, n_epochs)
+            jax.debug.print("Starting epoch {}/{}", iepoch, n_epochs)
 
         indices_train = rngs.permutation(jnp.arange(np.prod(tr_shape)))
         indices_train = indices_train.reshape(tr_shape)
@@ -89,15 +89,15 @@ def make_train_loop(
 
         records_epoch = train_epoch(model, optimizer, metrics_train, data_train)
         for name, arr in records_epoch.items():
-            records[f'train_{name}'] = records[f'train_{name}'].at[iepoch].set(arr)
+            records[f"train_{name}"] = records[f"train_{name}"].at[iepoch].set(arr)
 
         test_values = compute_test_metrics(model, metrics_test, data_test)
         for name, value in test_values.items():
-            records[f'test_{name}'] = records[f'test_{name}'].at[iepoch].set(value)
+            records[f"test_{name}"] = records[f"test_{name}"].at[iepoch].set(value)
 
         def make_copy():
             if LOG.getEffectiveLevel() <= logging.INFO:
-                jax.debug.print('Found best model so far with test values {}', test_values)
+                jax.debug.print("Found best model so far with test values {}", test_values)
             return model.copy()
 
         best_model = jax.lax.cond(best_cond(iepoch, records), make_copy, lambda: best_model)
@@ -107,11 +107,11 @@ def make_train_loop(
     @nnx.jit
     def train_loop(model, optimizer, metrics_train, metrics_test, data, data_test, rngs):
         records = {
-            f'train_{name}': jnp.empty((n_epochs, tr_shape[0]))
-            for name in ('loss',) + metrics_train._metric_names
+            f"train_{name}": jnp.empty((n_epochs, tr_shape[0]))
+            for name in ("loss",) + metrics_train._metric_names
         }
         records |= {
-            f'test_{name}': jnp.empty(n_epochs) for name in ('loss',) + metrics_test._metric_names
+            f"test_{name}": jnp.empty(n_epochs) for name in ("loss",) + metrics_test._metric_names
         }
         return jax.lax.while_loop(
             lambda val: (val[0] < n_epochs) & ~convergence_cond(val[0], val[2]),
@@ -172,8 +172,8 @@ def train_crbm(
         train_eval_unit = size_train // batch_size
         ebatch_size = train_eval_unit * batch_size
         LOG.warning(
-            'Number of training samples %d is smaller than the requested ebatch size. Using'
-            ' num_ebatches=1, train_eval_unit=%d, ebatch_size=%d instead.',
+            "Number of training samples %d is smaller than the requested ebatch size. Using"
+            " num_ebatches=1, train_eval_unit=%d, ebatch_size=%d instead.",
             size_train,
             train_eval_unit,
             ebatch_size,
@@ -185,8 +185,8 @@ def train_crbm(
     num_test_batches = size_test // test_batch_size
     if num_test_batches == 0:
         LOG.warning(
-            'Number of test samples %d is smaller than the requested batch size. Using'
-            ' num_test_batches=1, test_batch_size=%d instead.',
+            "Number of test samples %d is smaller than the requested batch size. Using"
+            " num_test_batches=1, test_batch_size=%d instead.",
             size_test,
             test_batch_size,
         )
@@ -197,7 +197,7 @@ def train_crbm(
     indices_test = indices_test.reshape(num_test_batches, test_batch_size)
     data_test = tuple(jax.device_put(d[indices_test]) for d in data)
 
-    LOG.info('Training data shape %s=%d, test data size %d', train_shape, size_train, size_test)
+    LOG.info("Training data shape %s=%d, test data size %d", train_shape, size_train, size_test)
 
     optimizer = nnx.Optimizer(
         model, optax_fn or optax.adamw(learning_rate=0.001, weight_decay=0.1), wrt=nnx.Param
@@ -205,13 +205,13 @@ def train_crbm(
 
     metric_mods_train = nnx.metrics.MultiMetric(
         **(
-            {'loss': nnx.metrics.Average('loss')}
+            {"loss": nnx.metrics.Average("loss")}
             | {name: cls(name) for name, (cls, _) in metrics_train.items()}
         )
     )
     metric_mods_test = nnx.metrics.MultiMetric(
         **(
-            {'loss': nnx.metrics.Average('loss')}
+            {"loss": nnx.metrics.Average("loss")}
             | {name: cls(name) for name, (cls, _) in metrics_test.items()}
         )
     )

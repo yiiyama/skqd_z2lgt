@@ -17,9 +17,9 @@ def run_dmrg_and_sampling(parameters: Parameters, logger: Optional[logging.Logge
 
     hamiltonian = make_dual_hamiltonian(parameters)
     dmrg_params = parameters.dmrg
-    julia_bin = 'julia'
+    julia_bin = "julia"
     if dmrg_params.julia_sysimage:
-        julia_bin = ['julia', '--sysimage', dmrg_params.julia_sysimage]
+        julia_bin = ["julia", "--sysimage", dmrg_params.julia_sysimage]
 
     energy = ising_dmrg(
         hamiltonian,
@@ -37,16 +37,16 @@ def run_dmrg_and_sampling(parameters: Parameters, logger: Optional[logging.Logge
     return energy
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     import argparse
     import sys
 
     from skqd_z2lgt.orchestration.open_output import open_output
 
     parser = argparse.ArgumentParser()
-    parser.add_argument('pkgpath')
-    parser.add_argument('--log-level', default='INFO')
+    parser.add_argument("pkgpath")
+    parser.add_argument("--log-level", default="INFO")
     options = parser.parse_args()
 
     logging.basicConfig(level=getattr(logging, options.log_level.upper()), stream=sys.stdout)
-    run_dmrg_and_sampling(open_output(options.pkgpath), logging.getLogger('dmrg'))
+    run_dmrg_and_sampling(open_output(options.pkgpath), logging.getLogger("dmrg"))

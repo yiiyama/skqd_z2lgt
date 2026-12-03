@@ -31,10 +31,10 @@ from .sweeps import Sweeps
 LOG = logging.getLogger(__name__)
 
 DEFAULT_WARM_SWEEPS = {
-    'nsweeps': 6,
-    'maxdim': [256],
-    'cutoff': [1.0e-10],
-    'noise': [1.0e-4, 1.0e-5, 1.0e-6, 0.0],
+    "nsweeps": 6,
+    "maxdim": [256],
+    "cutoff": [1.0e-10],
+    "noise": [1.0e-4, 1.0e-5, 1.0e-6, 0.0],
 }
 
 
@@ -42,7 +42,7 @@ def scan(
     lattice,
     couplings: list[float],
     charged_vertices: list[int],
-    model: str = 'dual',
+    model: str = "dual",
     sweeps=None,
     warm_sweeps=None,
     warm_start: bool = True,
@@ -74,7 +74,7 @@ def scan(
     npoints = len(couplings)
     warm = Sweeps.from_config(warm_sweeps or DEFAULT_WARM_SWEEPS)
 
-    def run(coupling, state=None, label='cold', run_seed=seed):
+    def run(coupling, state=None, label="cold", run_seed=seed):
         kwargs = dict(solve_kwargs)
         if state is None:
             res = solve(
@@ -97,7 +97,7 @@ def scan(
                 seed=run_seed,
                 **kwargs,
             )
-        LOG.info('lambda=%.4f %s E=%.12f var=%.2e', coupling, label, res['energy'], res['variance'])
+        LOG.info("lambda=%.4f %s E=%.12f var=%.2e", coupling, label, res["energy"], res["variance"])
         return res
 
     def anchor(index):
@@ -112,56 +112,56 @@ def scan(
 
     def best_state(index):
         entries = runs[index]
-        label = min(entries, key=lambda key: entries[key]['energy'])
-        return entries[label]['state']
+        label = min(entries, key=lambda key: entries[key]["energy"])
+        return entries[label]["state"]
 
     def sweep_pass(indices, direction):
         previous = None
         for index in indices:
             coupling = couplings[index]
             if warm_start and previous is not None:
-                runs[index][f'warm-{direction}'] = run(
-                    coupling, previous, f'warm-{direction}', seed + index
+                runs[index][f"warm-{direction}"] = run(
+                    coupling, previous, f"warm-{direction}", seed + index
                 )
-            if 'cold' not in runs[index] and (anchor(index) or previous is None):
-                runs[index]['cold'] = run(coupling, None, 'cold', seed + index)
+            if "cold" not in runs[index] and (anchor(index) or previous is None):
+                runs[index]["cold"] = run(coupling, None, "cold", seed + index)
             # Continue from the lowest state found so far at this point (re-anchors after a
             # stuck warm start)
             previous = best_state(index)
             states[index] = previous
 
-    sweep_pass(range(npoints), 'fwd')
+    sweep_pass(range(npoints), "fwd")
     if bidirectional and warm_start:
-        sweep_pass(range(npoints - 1, -1, -1), 'bwd')
+        sweep_pass(range(npoints - 1, -1, -1), "bwd")
 
     results = []
     for coupling, entries in zip(couplings, runs):
-        energies = {label: float(res['energy']) for label, res in entries.items()}
+        energies = {label: float(res["energy"]) for label, res in entries.items()}
         source = min(energies, key=energies.get)
         flags = []
-        if 'cold' in energies:
+        if "cold" in energies:
             for label, energy in energies.items():
-                if label != 'cold' and energies['cold'] < energy - tolerance:
-                    excess = energy - energies['cold']
-                    flags.append(f'{label} stuck above cold start by {excess:.2e}')
-        if 'warm-fwd' in energies and 'warm-bwd' in energies:
-            hyst = abs(energies['warm-fwd'] - energies['warm-bwd'])
+                if label != "cold" and energies["cold"] < energy - tolerance:
+                    excess = energy - energies["cold"]
+                    flags.append(f"{label} stuck above cold start by {excess:.2e}")
+        if "warm-fwd" in energies and "warm-bwd" in energies:
+            hyst = abs(energies["warm-fwd"] - energies["warm-bwd"])
             if hyst > tolerance:
-                flags.append(f'hysteresis {hyst:.2e}')
+                flags.append(f"hysteresis {hyst:.2e}")
         for flag in flags:
-            LOG.warning('lambda=%.4f: %s', coupling, flag)
+            LOG.warning("lambda=%.4f: %s", coupling, flag)
         best = entries[source]
         results.append(
             {
-                'coupling': coupling,
-                'energy': energies[source],
-                'source': source,
-                'variance': float(best['variance']),
-                'energies': energies,
-                'flags': flags,
-                'extrapolation': best['extrapolation'],
-                'max_bond': int(np.max(best['mps_bond_dims'], initial=1)),
-                'state': best['state'],
+                "coupling": coupling,
+                "energy": energies[source],
+                "source": source,
+                "variance": float(best["variance"]),
+                "energies": energies,
+                "flags": flags,
+                "extrapolation": best["extrapolation"],
+                "max_bond": int(np.max(best["mps_bond_dims"], initial=1)),
+                "state": best["state"],
             }
         )
     return results

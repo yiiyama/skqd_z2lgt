@@ -15,12 +15,12 @@ def cd_percloss(model: ConditionalRBM, u_state: jax.Array, v_state: jax.Array):
     return jnp.mean(model.percloss(u_state, v_state, vhat_state))
 
 
-@nnx.jit(static_argnames=['impl', 'unroll'])
+@nnx.jit(static_argnames=["impl", "unroll"])
 def cd_meanloss(
     model: ConditionalRBM,
     u_state: jax.Array,
     v_state: jax.Array,
-    impl: str = 'tensordot',
+    impl: str = "tensordot",
     unroll: int = 1,
 ):
     assert model.vhat_size % unroll == 0

@@ -26,7 +26,7 @@ def histogram(data: jax.Array, bins: jax.Array, mask: Optional[jax.Array] = None
 
     @jax.shard_map(in_specs=(sharding.spec, P(), sharding.spec), out_specs=P())
     def histogram_local(block, _bins, mask_block):
-        bin_indices = jnp.searchsorted(_bins, block, side='right')
+        bin_indices = jnp.searchsorted(_bins, block, side="right")
         if mask is not None:
             bin_indices *= mask_block
         hist_data = jnp.bincount(bin_indices, length=_bins.shape[0] + 1)
@@ -38,11 +38,11 @@ def histogram(data: jax.Array, bins: jax.Array, mask: Optional[jax.Array] = None
     return histogram_local(data, bins, mask)
 
 
-@jax.jit(static_argnames=['num_point', 'scale', 'batch_size'])
+@jax.jit(static_argnames=["num_point", "scale", "batch_size"])
 def gaussian_kde(
     data: jax.Array,
     num_point: int,
-    scale: str = 'linear',
+    scale: str = "linear",
     mask: Optional[jax.Array] = None,
     batch_size: int = 16,
 ):
@@ -85,12 +85,12 @@ def gaussian_kde(
             return jnp.sum(jnp.exp(-0.5 * jnp.square(z)))
         return jnp.sum(jnp.exp(-0.5 * jnp.square(z)) * mask)
 
-    if scale == 'linear':
+    if scale == "linear":
         points = jnp.linspace(dmin, dmax, num_point)
-    elif scale == 'geom':
+    elif scale == "geom":
         points = jnp.geomspace(dmin, dmax, num_point)
     else:
-        raise ValueError('Invalid scale name')
+        raise ValueError("Invalid scale name")
     kernel_sum = jax.lax.map(eval_point, points, batch_size=min(batch_size, num_point))
     density = kernel_sum / (n * bandwidth * jnp.sqrt(2.0 * jnp.pi))
     return points, density

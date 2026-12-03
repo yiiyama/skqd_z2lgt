@@ -65,7 +65,7 @@ def make_pt_core(
     return all_states
 
 
-@nnx.jit(static_argnames=['num_gen'])
+@nnx.jit(static_argnames=["num_gen"])
 def generate_recovery(generators, num_gen, args):
     """Generate states with a stack of CRBMs from batched syndrome and plaquette data."""
 
@@ -99,7 +99,7 @@ class ProductStateSampler(nnx.Module):
         return jnp.asarray(uvalues < self.threshold, dtype=np.uint8)
 
 
-@nnx.jit(static_argnames=['num_gen'])
+@nnx.jit(static_argnames=["num_gen"])
 def generate_random(generators, num_gen, args):
     """Generate states with a stack of ProductStateSamplers."""
 
@@ -123,7 +123,7 @@ def best_n_states(probs, states_u, n, pt_max=None):
     return sorted_probs, states_u[indices]
 
 
-@nnx.jit(static_argnames=['return_best'])
+@nnx.jit(static_argnames=["return_best"])
 def compose_and_diagonalize(
     hamiltonian: PauliSumXZ,
     gen_states: NDArray,
@@ -165,7 +165,7 @@ def compose_and_diagonalize(
     return eigval, subspace_dim, states
 
 
-@nnx.jit(static_argnames=['generator_fn', 'num_gen', 'extension', 'return_states'])
+@nnx.jit(static_argnames=["generator_fn", "num_gen", "extension", "return_states"])
 def single_sqd(
     hamiltonian: PauliSumXZ,
     generator_fn: Callable,
@@ -189,13 +189,13 @@ def single_sqd(
 
 @nnx.jit(
     static_argnames=[
-        'generator_fn',
-        'num_gen',
-        'carryover_size',
-        'num_iter',
-        'extension',
-        'callback',
-        'log_level',
+        "generator_fn",
+        "num_gen",
+        "carryover_size",
+        "num_iter",
+        "extension",
+        "callback",
+        "log_level",
     ]
 )
 def iterative_sqd(
@@ -217,10 +217,10 @@ def iterative_sqd(
         iteration, (energies, _) = val[:2]
         not_converged = (
             energies.at[iteration - 2].get(
-                mode='fill', wrap_negative_indices=False, fill_value=jnp.inf
+                mode="fill", wrap_negative_indices=False, fill_value=jnp.inf
             )
             - energies.at[iteration - 1].get(
-                mode='fill', wrap_negative_indices=False, fill_value=-jnp.inf
+                mode="fill", wrap_negative_indices=False, fill_value=-jnp.inf
             )
         ) > tol
         return jnp.logical_and(iteration < num_iter, not_converged)
@@ -238,7 +238,7 @@ def iterative_sqd(
         )
         eigval, subspace_dim = result[:2]
         if log_level <= logging.INFO:
-            jax.debug.print('Iteration {}: energy {}', _iteration, eigval)
+            jax.debug.print("Iteration {}: energy {}", _iteration, eigval)
         _history = (
             _history[0].at[_iteration].set(eigval),
             _history[1].at[_iteration].set(subspace_dim),
@@ -267,15 +267,15 @@ def iterative_sqd(
 
     if log_level <= logging.INFO:
         jax.debug.print(
-            'Converged: {} == {} or {} - {} <= {}',
+            "Converged: {} == {} or {} - {} <= {}",
             iteration,
             num_iter,
             history[0]
             .at[iteration - 2]
-            .get(mode='fill', wrap_negative_indices=False, fill_value=jnp.inf),
+            .get(mode="fill", wrap_negative_indices=False, fill_value=jnp.inf),
             history[0]
             .at[iteration - 1]
-            .get(mode='fill', wrap_negative_indices=False, fill_value=-jnp.inf),
+            .get(mode="fill", wrap_negative_indices=False, fill_value=-jnp.inf),
             tol,
         )
 

@@ -46,7 +46,7 @@ def prepare_data(parameters: Parameters) -> tuple[jax.Array, jax.Array]:
     num_batches = int(np.ceil(shots / batch_size).astype(int))
     residue = num_batches * batch_size - shots
 
-    exp_data = load_reco(parameters, etype='exp')
+    exp_data = load_reco(parameters, etype="exp")
     syndrome_data = []
     plaq_data = []
     for idt in range(len(parameters.circuit.dts)):
@@ -84,9 +84,9 @@ def prepare_crbm_models(parameters: Parameters) -> ConditionalRBM:
 
 
 def new_local_generator(parameters, idt, step):
-    plaq_ref = load_reco(parameters, etype='ref', idt=idt, step=step)[1]
+    plaq_ref = load_reco(parameters, etype="ref", idt=idt, step=step)[1]
     model = new_model(parameters, idt, step, num_h=1)
-    for pname in ['weights_vu', 'weights_hu', 'weights_hv', 'bias_h']:
+    for pname in ["weights_vu", "weights_hu", "weights_hv", "bias_h"]:
         params = getattr(model, pname)
         params.set_value(jnp.zeros_like(params.get_value()))
     mean_activation = np.mean(plaq_ref, axis=0)
@@ -137,7 +137,7 @@ def load_snapshot(parameters: Parameters, mode: str, generators: ConditionalRBM)
             initialize_skqd_snapshot(parameters, mode)
             save_skqd_snapshot(parameters, mode, iteration, history, carryover, counts)
         if MPI and MPI.COMM_WORLD.Get_size() != 1:
-            MPI.COMM_WORLD.bcast('ready', root=0)
+            MPI.COMM_WORLD.bcast("ready", root=0)
 
     generators.rngs.sample.count.set_value(counts)
     return (iteration + 1, history, carryover)
@@ -159,35 +159,35 @@ def diagonalize_in_mode(
         if proc_id == 0:
             logger.info(msg, *args)
 
-    if mode == 'cr':
-        loginfo('Loading and stacking CRBM models')
+    if mode == "cr":
+        loginfo("Loading and stacking CRBM models")
         generators = prepare_crbm_models(parameters)
         generator_fn = generate_recovery
         generator_args = prepare_data(parameters)
-    elif mode == 'lo':
-        loginfo('Using the mean of reference circuit data as single-plaquette probability')
+    elif mode == "lo":
+        loginfo("Using the mean of reference circuit data as single-plaquette probability")
         generators = prepare_local_generators(parameters)
         generator_fn = generate_recovery
         generator_args = prepare_data(parameters)
-    elif mode == 'cl':
-        loginfo('Sampling from product states')
+    elif mode == "cl":
+        loginfo("Sampling from product states")
         generators = prepare_random_generators(parameters)
         generator_fn = generate_random
         generator_args = prepare_shape_struct(parameters)
 
-    loginfo('Setting up the Hamiltonian')
+    loginfo("Setting up the Hamiltonian")
     dual_lattice = make_dual_lattice(parameters)
     hamiltonian = PauliSumXZ.from_paulisum(
         dual_lattice.make_hamiltonian(parameters.lgt.plaquette_energy), add_padding=True
     )
-    loginfo('Generating the PT core (<=%d excitations)', skparams.pt_core_max)
+    loginfo("Generating the PT core (<=%d excitations)", skparams.pt_core_max)
     pt_core = make_pt_core(hamiltonian.num_qubits, skparams.pt_core_max)
 
     extension_fns = []
     for fname in skparams.extensions:
-        loginfo('Setting up CR extension %s', fname)
+        loginfo("Setting up CR extension %s", fname)
         # Potentially set up a dict with factory functions
-        if fname == 'vertical_reflection':
+        if fname == "vertical_reflection":
             extension_fns.append(vertical_reflection(dual_lattice))
 
     extension = None
@@ -199,14 +199,14 @@ def diagonalize_in_mode(
             return states_p
 
     if resume:
-        loginfo('Loading snapshot')
+        loginfo("Loading snapshot")
         niter, history, carryover = load_snapshot(parameters, mode, generators)
     else:
         initialize_skqd_snapshot(parameters, mode)
         carryover = None
 
     if skparams.max_iterations == 0:
-        loginfo('Running single SKQD instance')
+        loginfo("Running single SKQD instance")
         result = single_sqd(
             hamiltonian,
             generator_fn,
@@ -223,7 +223,7 @@ def diagonalize_in_mode(
             parameters, mode, eigval, subspace_dim, states_u, hamiltonian.num_qubits, eigvec
         )
 
-        loginfo('Diagonalization completed. Energy %f, subspace dim %d', eigval, subspace_dim)
+        loginfo("Diagonalization completed. Energy %f, subspace dim %d", eigval, subspace_dim)
         return float(eigval)
 
     def callback(iteration, result, history, gens):
@@ -232,7 +232,7 @@ def diagonalize_in_mode(
         )
 
     loginfo(
-        'Starting SKQD iterations. Max iterations %d, convergence tolerance %.1e',
+        "Starting SKQD iterations. Max iterations %d, convergence tolerance %.1e",
         skparams.max_iterations,
         skparams.energy_convergence,
     )
@@ -266,7 +266,7 @@ def diagonalize_in_mode(
     save_skqd_result(parameters, mode, energies, subspace_dims)
 
     loginfo(
-        'Diagonalization completed after %d iterations. Final energy %f, subspace dim %d',
+        "Diagonalization completed after %d iterations. Final energy %f, subspace dim %d",
         niter,
         energies[-1],
         subspace_dims[-1],
@@ -284,7 +284,7 @@ def get_expected_footprint(parameters: Parameters):
         * parameters.skqd.num_gen
     )
     for fname in parameters.skqd.extensions:
-        if fname == 'vertical_reflection':
+        if fname == "vertical_reflection":
             gen_size *= 2
     num_p = make_lattice(parameters).num_active_plaquettes
     pt_core_size = sum(math.comb(num_p, i) for i in range(parameters.skqd.pt_core_max + 1))
@@ -299,7 +299,7 @@ def get_expected_footprint(parameters: Parameters):
     return xcache_size + vectors_size + states_size
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     import argparse
     import os
     import sys
@@ -309,28 +309,28 @@ if __name__ == '__main__':
     from skqd_z2lgt.orchestration.open_output import open_output
 
     parser = argparse.ArgumentParser()
-    parser.add_argument('pkgpath')
-    parser.add_argument('mode')
-    parser.add_argument('--resume', action='store_true')
-    parser.add_argument('--niter', type=int)
-    parser.add_argument('--single', action='store_true')
-    parser.add_argument('--mpi', nargs='?', const=True)
-    parser.add_argument('--gpus', help='CUDA_VISIBLE_DEVICES')
-    parser.add_argument('--profile')
-    parser.add_argument('--log-level', default='INFO')
+    parser.add_argument("pkgpath")
+    parser.add_argument("mode")
+    parser.add_argument("--resume", action="store_true")
+    parser.add_argument("--niter", type=int)
+    parser.add_argument("--single", action="store_true")
+    parser.add_argument("--mpi", nargs="?", const=True)
+    parser.add_argument("--gpus", help="CUDA_VISIBLE_DEVICES")
+    parser.add_argument("--profile")
+    parser.add_argument("--log-level", default="INFO")
     options = parser.parse_args()
 
     logging.basicConfig(
         level=getattr(logging, options.log_level.upper()),
-        format='%(asctime)s [%(name)s] %(levelname)s: %(message)s',
-        datefmt='%Y-%m-%d %H:%M:%S',
+        format="%(asctime)s [%(name)s] %(levelname)s: %(message)s",
+        datefmt="%Y-%m-%d %H:%M:%S",
         stream=sys.stdout,
     )
-    if jobid := os.getenv('PBS_JOBID'):
-        print(f'PBS JOBID {jobid} started at {time.asctime()}')
+    if jobid := os.getenv("PBS_JOBID"):
+        print(f"PBS JOBID {jobid} started at {time.asctime()}")
 
-    os.environ['XLA_PYTHON_CLIENT_PREALLOCATE'] = 'false'
-    jax.config.update('jax_enable_x64', True)
+    os.environ["XLA_PYTHON_CLIENT_PREALLOCATE"] = "false"
+    jax.config.update("jax_enable_x64", True)
 
     direct_sharding(options.mpi, options.gpus)
     parameters = open_output(options.pkgpath)

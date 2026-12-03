@@ -22,35 +22,35 @@ from .symmetric import Bond, GaussLawChain, SymmetricMPS
 
 # Metadata entries that must match for a resume (the coupling may differ for a warm start)
 PROBLEM_KEYS = (
-    'model',
-    'lattice',
-    'charged_vertices',
-    'charged_plaquettes',
-    'ordering',
-    'order',
-    'num_sites',
-    'penalty',
+    "model",
+    "lattice",
+    "charged_vertices",
+    "charged_plaquettes",
+    "ordering",
+    "order",
+    "num_sites",
+    "penalty",
 )
 
 
 def save_checkpoint(path: str, meta: dict, state, history: list) -> None:
     arrays = {}
     if isinstance(state, SymmetricMPS):
-        arrays['kind'] = np.array('symmetric')
+        arrays["kind"] = np.array("symmetric")
         for ibond, bond in enumerate(state.bonds):
-            arrays[f'labels_{ibond}'] = bond.labels
-            arrays[f'dims_{ibond}'] = bond.dims
-        arrays['masks'] = state.chain.masks
-        arrays['target'] = np.array(state.chain.target)
+            arrays[f"labels_{ibond}"] = bond.labels
+            arrays[f"dims_{ibond}"] = bond.dims
+        arrays["masks"] = state.chain.masks
+        arrays["target"] = np.array(state.chain.target)
         tensors = state.tensors
     else:
-        arrays['kind'] = np.array('dense')
+        arrays["kind"] = np.array("dense")
         tensors = state
     for site, tensor in enumerate(tensors):
-        arrays[f'site_{site}'] = xp.asnumpy(tensor)
-    arrays['meta'] = np.array(json.dumps(meta))
-    arrays['history'] = np.array(json.dumps([asdict(rec) for rec in history]))
-    tmp = f'{path}.tmp.npz'
+        arrays[f"site_{site}"] = xp.asnumpy(tensor)
+    arrays["meta"] = np.array(json.dumps(meta))
+    arrays["history"] = np.array(json.dumps([asdict(rec) for rec in history]))
+    tmp = f"{path}.tmp.npz"
     np.savez(tmp, **arrays)
     os.replace(tmp, path)
 
@@ -58,14 +58,14 @@ def save_checkpoint(path: str, meta: dict, state, history: list) -> None:
 def load_checkpoint(path: str):
     """Return (meta, state, history). state is a list of device tensors or a SymmetricMPS."""
     with np.load(path, allow_pickle=False) as data:
-        meta = json.loads(str(data['meta']))
-        history = [SweepRecord(**rec) for rec in json.loads(str(data['history']))]
-        nsites = meta['num_sites']
-        tensors = [xp.asarray_dev(data[f'site_{site}']) for site in range(nsites)]
-        if str(data['kind']) == 'symmetric':
-            chain = GaussLawChain(data['masks'], int(data['target']))
+        meta = json.loads(str(data["meta"]))
+        history = [SweepRecord(**rec) for rec in json.loads(str(data["history"]))]
+        nsites = meta["num_sites"]
+        tensors = [xp.asarray_dev(data[f"site_{site}"]) for site in range(nsites)]
+        if str(data["kind"]) == "symmetric":
+            chain = GaussLawChain(data["masks"], int(data["target"]))
             bonds = [
-                Bond(data[f'labels_{ibond}'], data[f'dims_{ibond}']) for ibond in range(nsites + 1)
+                Bond(data[f"labels_{ibond}"], data[f"dims_{ibond}"]) for ibond in range(nsites + 1)
             ]
             state = SymmetricMPS(chain, bonds, tensors)
         else:
@@ -81,7 +81,7 @@ def check_compatible(meta: dict, expected: dict, keys=PROBLEM_KEYS) -> None:
         if meta.get(key) != expected.get(key)
     }
     if mismatches:
-        raise ValueError(f'Checkpoint does not match the requested problem: {mismatches}')
+        raise ValueError(f"Checkpoint does not match the requested problem: {mismatches}")
 
 
 def perturb_state(state, amplitude: float, seed: int = 0):
@@ -131,14 +131,14 @@ def problem_meta(
     sweeps: Optional[dict] = None,
 ) -> dict:
     return {
-        'model': model,
-        'lattice': str(lattice_config),
-        'plaquette_energy': plaquette_energy,
-        'charged_vertices': list(map(int, charged_vertices)),
-        'charged_plaquettes': list(map(int, charged_plaquettes or [])),
-        'ordering': ordering,
-        'order': list(map(int, order)),
-        'num_sites': int(num_sites),
-        'penalty': float(penalty) if model == 'primal' else 0.0,
-        'sweeps': sweeps,
+        "model": model,
+        "lattice": str(lattice_config),
+        "plaquette_energy": plaquette_energy,
+        "charged_vertices": list(map(int, charged_vertices)),
+        "charged_plaquettes": list(map(int, charged_plaquettes or [])),
+        "ordering": ordering,
+        "order": list(map(int, order)),
+        "num_sites": int(num_sites),
+        "penalty": float(penalty) if model == "primal" else 0.0,
+        "sweeps": sweeps,
     }
