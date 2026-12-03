@@ -211,6 +211,9 @@ def save_skqd_result(
     subspace_dims: np.ndarray,
 ):
     """Save the SKQD result to file."""
+    if jax.process_index() != 0:
+        return
+
     path = Path(parameters.pkgpath) / f'skqd_{mode}.h5'
     with h5py.File(path, 'w', libver='latest') as out:
         out.create_dataset('energies', data=energies)
@@ -219,13 +222,17 @@ def save_skqd_result(
 
 def load_skqd_eigvec(
     parameters: Parameters,
-    mode: str
+    mode: str,
+    packed: bool = True
 ):
     path = Path(parameters.pkgpath) / f'skqd_eigvec_{mode}.h5'
     with h5py.File(path, 'r', libver='latest') as source:
         energy = source['energy'][()]
         subspace_dim = source['subspace_dim'][()]
-        states = read_bits(source['states_p'], offset=1)[:subspace_dim]
+        if packed:
+            states = source['states_p'][:subspace_dim]
+        else:
+            states = read_bits(source['states_p'], offset=1)[:subspace_dim]
         eigvec = source['eigvec'][:subspace_dim]
     return energy, states, eigvec
 
@@ -239,22 +246,26 @@ def save_skqd_eigvec(
     num_bits: int,
     eigvec: jax.Array,
     # ham_proj: Optional[np.ndarray] = None
+    logger: logging.Logger | None = None
 ):
+    logger = logger or logging.getLogger(__name__)
     path = Path(parameters.pkgpath) / f'skqd_eigvec_{mode}.h5'
-    with h5py.File(path, 'w', libver='latest') as out:
-        out.create_dataset('energy', data=energy)
-        out.create_dataset('subspace_dim', data=subspace_dim)
-        dataset = out.create_dataset('states_p', shape=states_p.shape, dtype=states_p.dtype)
-        dataset.attrs['num_bits'] = num_bits
-        out.create_dataset('eigvec', shape=eigvec.shape, dtype=eigvec.dtype)
+    if jax.process_index() == 0:
+        with h5py.File(path, 'w', libver='latest') as out:
+            out.create_dataset('energy', data=energy)
+            out.create_dataset('subspace_dim', data=subspace_dim)
+            dataset = out.create_dataset('states_p', shape=states_p.shape, dtype=states_p.dtype)
+            dataset.attrs['num_bits'] = num_bits
 
     if jax.process_count() > 1:
+        logger.info("Process %d/%d saving states and eigvec", jax.process_index(),
+                    jax.process_count())
         save_multiprocess_array(path, 'states_p', states_p)
         save_multiprocess_array(path, 'eigvec', eigvec)
     else:
         with h5py.File(path, 'a', libver='latest') as out:
             out['states_p'][:] = states_p
-            out['eigvec'][:] = eigvec
+            out.create_dataset('eigvec', data=eigvec)
 
     # if ham_proj is not None:
     #     group = out.create_group('ham_proj')
@@ -270,6 +281,9 @@ def initialize_skqd_snapshot(
     logger: Optional[logging.Logger] = None
 ):
     """Create the snapshot file."""
+    if jax.process_index() != 0:
+        return
+
     logger = logger or logging.getLogger(__name__)
     num_plaquettes = make_lattice(parameters).num_active_plaquettes
     num_bytes = np.ceil((num_plaquettes + 1) / 8).astype(int)
@@ -329,6 +343,9 @@ def save_skqd_snapshot(
     carryover: np.ndarray,
     generator_counts: np.ndarray
 ):
+    if jax.process_index() != 0:
+        return
+
     path = Path(parameters.pkgpath) / f'skqd_{mode}_snapshot.h5'
     with h5py.File(path, 'a', libver='latest') as out:
         out['iteration'][()] = iteration

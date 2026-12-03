@@ -120,13 +120,18 @@ def save_multiprocess_array(
     outer_index: tuple[int, ...] = ()
 ):
     from mpi4py import MPI
+    comm = MPI.COMM_WORLD
 
     if (proc_id := jax.process_index()) != 0:
-        MPI.COMM_WORLD.recv(source=proc_id - 1, tag=11)
+        comm.recv(source=proc_id - 1, tag=11)
 
     with h5py.File(out_path, 'a', libver='latest') as out:
+        if proc_id == 0 and dataset_name not in out:
+            out.create_dataset(dataset_name, shape=array.shape, dtype=array.dtype)
         for shard in array.addressable_shards:
             out[dataset_name][outer_index + shard.index] = shard.data
 
     if proc_id < jax.process_count() - 1:
-        MPI.COMM_WORLD.send(1, dest=proc_id + 1, tag=11)
+        comm.send(1, dest=proc_id + 1, tag=11)
+    # Block until the last process broadcasts
+    comm.bcast(1, root=jax.process_count() - 1)

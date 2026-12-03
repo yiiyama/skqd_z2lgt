@@ -199,8 +199,7 @@ def diagonalize_in_mode(
         loginfo('Loading snapshot')
         niter, history, carryover = load_snapshot(parameters, mode, generators)
     else:
-        if proc_id == 0:
-            initialize_skqd_snapshot(parameters, mode)
+        initialize_skqd_snapshot(parameters, mode)
         carryover = None
 
     if skparams.max_iterations == 0:
@@ -209,17 +208,15 @@ def diagonalize_in_mode(
                             skparams.num_gen, pt_core, extension=extension, carryover=carryover,
                             return_states=True)
         eigval, eigvec, states_u, subspace_dim = result
-        if proc_id == 0:
-            save_skqd_eigvec(parameters, mode, eigval, subspace_dim, states_u,
-                             hamiltonian.num_qubits, eigvec)
+        save_skqd_eigvec(parameters, mode, eigval, subspace_dim, states_u, hamiltonian.num_qubits,
+                         eigvec)
 
         loginfo('Diagonalization completed. Energy %f, subspace dim %d', eigval, subspace_dim)
         return float(eigval)
 
     def callback(iteration, result, history, gens):
-        if proc_id == 0:
-            save_skqd_snapshot(parameters, mode, iteration, history, result[2],
-                               gens.rngs.sample.count.get_value())
+        save_skqd_snapshot(parameters, mode, iteration, history, result[2],
+                           gens.rngs.sample.count.get_value())
 
     loginfo('Starting SKQD iterations. Max iterations %d, convergence tolerance %.1e',
             skparams.max_iterations, skparams.energy_convergence)
@@ -241,8 +238,7 @@ def diagonalize_in_mode(
 
     energies = history[0][:niter]
     subspace_dims = history[1][:niter]
-    if proc_id == 0:
-        save_skqd_result(parameters, mode, energies, subspace_dims)
+    save_skqd_result(parameters, mode, energies, subspace_dims)
 
     loginfo('Diagonalization completed after %d iterations. Final energy %f, subspace dim %d',
             niter, energies[-1], subspace_dims[-1])
