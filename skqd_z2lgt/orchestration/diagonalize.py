@@ -148,6 +148,7 @@ def diagonalize_in_mode(
     mode: str,  # 'cr', 'lo', or 'cl'
     resume: bool = False,
     profile: Optional[str] = None,
+    save_eigvec: bool = False,
     logger: Optional[logging.Logger] = None,
 ) -> float:
     """Project and diagonalize the Hamiltonian with CRBM or local configuration recovery."""
@@ -207,6 +208,8 @@ def diagonalize_in_mode(
 
     if skparams.max_iterations == 0:
         loginfo("Running single SKQD instance")
+        if profile:
+            jax.profiler.start_trace(profile)
         result = single_sqd(
             hamiltonian,
             generator_fn,
@@ -218,10 +221,15 @@ def diagonalize_in_mode(
             carryover=carryover,
             return_states=True,
         )
+        if profile:
+            jax.profiler.stop_trace()
         eigval, eigvec, states_u, subspace_dim = result
-        save_skqd_eigvec(
-            parameters, mode, eigval, subspace_dim, states_u, hamiltonian.num_qubits, eigvec
-        )
+        if save_eigvec:
+            save_skqd_eigvec(
+                parameters, mode, eigval, subspace_dim, states_u, hamiltonian.num_qubits, eigvec
+            )
+        else:
+            save_skqd_result(parameters, mode, eigval[None], subspace_dim[None])
 
         loginfo("Diagonalization completed. Energy %f, subspace dim %d", eigval, subspace_dim)
         return float(eigval)
@@ -314,6 +322,7 @@ if __name__ == "__main__":
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--niter", type=int)
     parser.add_argument("--single", action="store_true")
+    parser.add_argument("--eigvec", action="store_true")
     parser.add_argument("--mpi", nargs="?", const=True)
     parser.add_argument("--gpus", help="CUDA_VISIBLE_DEVICES")
     parser.add_argument("--profile")
@@ -338,4 +347,10 @@ if __name__ == "__main__":
         parameters.skqd.max_iterations = 0
     elif options.niter:
         parameters.skqd.max_iterations = options.niter
-    diagonalize_in_mode(parameters, options.mode, resume=options.resume, profile=options.profile)
+    diagonalize_in_mode(
+        parameters,
+        options.mode,
+        resume=options.resume,
+        profile=options.profile,
+        save_eigvec=options.eigvec,
+    )
