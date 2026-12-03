@@ -42,3 +42,13 @@ gpu-cuda11 = ["cupy-cuda11x>=13"]
 [project.scripts]
 skqd-z2lgt = "skqd_z2lgt.orchestration.main:run"
 skqd-z2lgt-deploy = "skqd_z2lgt.orchestration.main:deploy"
+
+[tool.ruff]
+line-length = 100
+extend-exclude = ["skqd_z2lgt/not_used"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I"]
+
+[tool.ruff.format]
+quote-style = "preserve"
