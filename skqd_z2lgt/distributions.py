@@ -1,15 +1,20 @@
 """Functions for analyzing sharded one-dimensional data."""
 
-from typing import Optional
-
 import jax
 import jax.numpy as jnp
 from jax.sharding import PartitionSpec as P
 
 
 @jax.jit
-def histogram(data: jax.Array, bins: jax.Array, mask: Optional[jax.Array] = None):
+def histogram(
+    data: jax.Array,
+    bins: jax.Array,
+    weights: jax.Array | None = None,
+    mask: jax.Array | None = None,
+):
     """Make a histogram of a 1D (possibly sharded) array.
+
+    TODO: weights for sharded path
 
     Args:
         data: 1D array of shape (n,), with any sharding.
@@ -19,10 +24,10 @@ def histogram(data: jax.Array, bins: jax.Array, mask: Optional[jax.Array] = None
     Returns:
         Histogram data of shape (m,).
     """
-    if not (sharding := jax.typeof(data).sharding).spec.partitions:
+    if (sharding := jax.typeof(data).sharding).mesh.empty:
         if mask is not None:
             data = jnp.where(mask, data, jnp.inf)
-        return jnp.histogram(data, bins)[0]
+        return jnp.histogram(data, bins, weights=weights)[0]
 
     @jax.shard_map(in_specs=(sharding.spec, P(), sharding.spec), out_specs=P())
     def histogram_local(block, _bins, mask_block):
@@ -43,7 +48,7 @@ def gaussian_kde(
     data: jax.Array,
     num_point: int,
     scale: str = "linear",
-    mask: Optional[jax.Array] = None,
+    mask: jax.Array | None = None,
     batch_size: int = 16,
 ):
     """Return a Gaussian kernel density estimator of a 1D (possibly sharded) array.
