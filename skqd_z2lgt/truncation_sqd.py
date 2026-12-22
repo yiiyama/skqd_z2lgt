@@ -14,7 +14,7 @@ from jax.sharding import PartitionSpec as P
 from jax.sharding import get_abstract_mesh
 from numpy.typing import NDArray
 from rqutils.paulis.symplectic import PauliSumXZ
-from rqutils.sqd import SQDOptions, run_sqd
+from rqutils.sqd import SQDOptions, _sharding_axes, pack_eigvec, run_sqd
 
 
 def make_pt_core(
@@ -123,39 +123,42 @@ def best_n_states(probs, states_u, n, pt_max=None):
     return sorted_probs, states_u[indices]
 
 
-@nnx.jit(static_argnames=["return_best"])
-def compose_and_diagonalize(
-    hamiltonian: PauliSumXZ,
+def compose_subspace(
     gen_states: NDArray,
     pt_core: NDArray,
     carryover: NDArray,
-    return_best: int = 0,
+) -> jax.Array:
+    if (axes := _sharding_axes(gen_states)) is None:
+        return jnp.concatenate([gen_states, pt_core, carryover], axis=0)
+
+    @jax.shard_map(in_specs=(P(axes, None),) * 3, out_specs=P(axes, None))
+    def concat(g, p, c):
+        return jnp.concatenate([g, p, c], axis=0)
+
+    return concat(gen_states, pt_core, jax.reshard(carryover, P(axes, None)))
+
+
+@nnx.jit(static_argnames=["return_best"])
+def diagonalize_in_subspace(
+    hamiltonian: PauliSumXZ, subspace: jax.Array, return_best: int = 0, pt_max: int | None = None
 ):
-    states_list = [gen_states, pt_core, carryover]
-    if (
-        not (mesh := get_abstract_mesh()).empty
-        and (resid := sum(arr.shape[0] for arr in states_list) % mesh.size) != 0
-    ):
-        states_list.append(jnp.zeros((mesh.size - resid, gen_states.shape[-1]), dtype=np.uint8))
-    states_p = jnp.concatenate(states_list, axis=0)
     options = SQDOptions(shard_bundle=0)
-    eigval, eigvec, states_u, subspace_dim = run_sqd(
-        hamiltonian, states_p, states_p.shape[0], options=options
-    )
+    eigval, eigvec, states_u = run_sqd(hamiltonian, subspace, options=options)
+    eigvec, states_u, subspace_dim = pack_eigvec(eigvec, states_u)
     if return_best == 0:
-        return eigval, subspace_dim
+        return eigval, jnp.sum(subspace_dim)
     if return_best == -1:
         return eigval, eigvec, states_u, subspace_dim
 
     probs = jnp.square(eigvec)
-    pt_max = jnp.max(jnp.sum(jnp.bitwise_count(pt_core), axis=1))
-
-    if mesh.size > 1:
-        if return_best < probs.shape[0] // mesh.size:
+    if (axes := _sharding_axes(subspace)) is not None:
+        mesh = get_abstract_mesh()
+        nshards = int(np.prod([mesh.shape[axis] for axis in axes]))
+        if return_best < probs.shape[0] // nshards:
             probs, states_u = jax.shard_map(
                 best_n_states,
-                in_specs=(P(mesh.axis_names), P(mesh.axis_names, None), P(None), P(None)),
-                out_specs=(P(mesh.axis_names), P(mesh.axis_names, None)),
+                in_specs=(P(axes), P(axes, None), P(None), P(None)),
+                out_specs=(P(axes), P(axes, None)),
             )(probs, states_u, return_best, pt_max)
 
         probs = jax.reshard(probs, P(None))
@@ -182,9 +185,8 @@ def single_sqd(
         gen_states = extension(gen_states)
     if carryover is None:
         carryover = jnp.empty_like(pt_core, shape=(0, pt_core.shape[1]))
-    return compose_and_diagonalize(
-        hamiltonian, gen_states, pt_core, carryover, return_best=-1 if return_states else 0
-    )
+    subspace = compose_subspace(gen_states, pt_core, carryover)
+    return diagonalize_in_subspace(hamiltonian, subspace, return_best=-1 if return_states else 0)
 
 
 @nnx.jit(
@@ -205,6 +207,7 @@ def iterative_sqd(
     generator_args: tuple[Any, ...],
     num_gen: int,
     pt_core: NDArray,
+    pt_max: int,
     carryover_size: int,
     num_iter: int,
     tol: float,
@@ -229,12 +232,12 @@ def iterative_sqd(
         gen_states = generator_fn(_generators, num_gen, generator_args)
         if extension is not None:
             gen_states = extension(gen_states)
-        result = compose_and_diagonalize(
+        subspace = compose_subspace(gen_states, pt_core, _carryover)
+        result = diagonalize_in_subspace(
             hamiltonian,
-            gen_states,
-            pt_core,
-            _carryover,
+            subspace,
             return_best=_carryover.shape[0] if return_states else 0,
+            pt_max=pt_max,
         )
         eigval, subspace_dim = result[:2]
         if log_level <= logging.INFO:
@@ -281,3 +284,11 @@ def iterative_sqd(
 
     history = run_and_record(iteration, history, selected_states, generators, return_states=False)
     return iteration + 1, history
+
+    # states_list = [gen_states, pt_core, carryover]
+    # if (
+    #     not (mesh := get_abstract_mesh()).empty
+    #     and (resid := sum(arr.shape[0] for arr in states_list) % mesh.size) != 0
+    # ):
+    #     states_list.append(jnp.zeros((mesh.size - resid, gen_states.shape[-1]), dtype=np.uint8))
+    # states_p = jnp.concatenate(states_list, axis=0)

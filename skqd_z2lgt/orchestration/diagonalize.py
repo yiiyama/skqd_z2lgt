@@ -10,6 +10,7 @@ import jax.numpy as jnp
 import numpy as np
 from flax import nnx
 from rqutils.paulis.symplectic import PauliSumXZ
+from rqutils.sqd import format_eigvec
 
 from skqd_z2lgt.orchestration.common import make_dual_lattice, make_lattice
 from skqd_z2lgt.orchestration.io import (
@@ -219,16 +220,20 @@ def diagonalize_in_mode(
             pt_core,
             extension=extension,
             carryover=carryover,
-            return_states=True,
+            return_states=save_eigvec,
         )
         if profile:
             jax.profiler.stop_trace()
-        eigval, eigvec, states_u, subspace_dim = result
         if save_eigvec:
+            eigval, eigvec, states_u, subspace_dim = result
+            eigvec, basis_states = format_eigvec(
+                eigvec, states_u, hamiltonian.num_qubits, subspace_dim
+            )
             save_skqd_eigvec(
-                parameters, mode, eigval, subspace_dim, states_u, hamiltonian.num_qubits, eigvec
+                parameters, mode, eigval, subspace_dim, basis_states, hamiltonian.num_qubits, eigvec
             )
         else:
+            eigval, subspace_dim = result
             save_skqd_result(parameters, mode, eigval[None], subspace_dim[None])
 
         loginfo("Diagonalization completed. Energy %f, subspace dim %d", eigval, subspace_dim)
@@ -259,6 +264,7 @@ def diagonalize_in_mode(
         generator_args,
         skparams.num_gen,
         pt_core,
+        skparams.pt_core_max,
         skparams.carryover,
         skparams.max_iterations,
         skparams.energy_convergence,
