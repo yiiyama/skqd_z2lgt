@@ -64,6 +64,7 @@ def main(parameters, cipsi_path, tag='', logger=None):
             pt_core = np.pad(pt_core, [(mesh.size - r, 0), (0, 0)], constant_values=255)
         pt_core = jax.device_put(pt_core, pspec)
 
+    loginfo("Composing the subspace and diagonalizing")
     subspace = compose_subspace(cipsi_dims, pt_core)
     eigval, subspace_dim = diagonalize_in_subspace(hamiltonian, subspace)
 
