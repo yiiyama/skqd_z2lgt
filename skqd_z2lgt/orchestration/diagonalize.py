@@ -42,18 +42,27 @@ except (ImportError, RuntimeError):
     MPI = None
 
 
-def prepare_data(parameters: Parameters) -> tuple[jax.Array, jax.Array]:
-    """Pad and reshape the data to be batch-processable and return as stacks."""
+def input_shape(parameters: Parameters) -> tuple[int, int, int]:
+    num_datasets = len(parameters.circuit.dts) * len(parameters.circuit.sampled_steps)
     shots = parameters.runtime.shots_exp
     if (mesh := get_abstract_mesh()).empty:
         device_total = shots
-        num_local_devices = 1
     else:
         device_total = np.ceil(shots / mesh.size).astype(int)
-        num_local_devices = len(mesh.local_devices)
 
     batch_size = parameters.crbm.gen_batch_size
     batches_per_device = int(np.ceil(device_total / batch_size).astype(int))
+    return (num_datasets, batches_per_device, batch_size)
+
+
+def prepare_data(parameters: Parameters) -> tuple[jax.Array, jax.Array]:
+    """Pad and reshape the data to be batch-processable and return as stacks."""
+    if (mesh := get_abstract_mesh()).empty:
+        num_local_devices = 1
+    else:
+        num_local_devices = len(mesh.local_devices)
+
+    batches_per_device, batch_size = input_shape(parameters)[1:]
     batches_per_process = batches_per_device * num_local_devices
     process_total = batches_per_process * batch_size
     pid = jax.process_index()
@@ -67,15 +76,6 @@ def prepare_data(parameters: Parameters) -> tuple[jax.Array, jax.Array]:
         plaq_data = jax.make_array_from_process_local_data(pspec, plaq_data)
 
     return syndrome_data, plaq_data
-
-
-def prepare_shape_struct(parameters: Parameters) -> tuple[jax.Array]:
-    """Prepare a dummy array to extract the shape from."""
-    shots = parameters.runtime.shots_exp
-    batch_size = parameters.crbm.gen_batch_size
-    num_batches = int(np.ceil(shots / batch_size).astype(int))
-    num_datasets = len(parameters.circuit.dts) * len(parameters.circuit.sampled_steps)
-    return (jax.ShapeDtypeStruct((num_datasets, num_batches, batch_size), np.uint8),)
 
 
 def prepare_crbm_models(parameters: Parameters) -> ConditionalRBM:
@@ -179,7 +179,7 @@ def diagonalize_in_mode(
     elif mode == "cl":
         info(logger, "Sampling from product states")
         generators = prepare_random_generators(parameters)
-        generator_args = prepare_shape_struct(parameters)
+        generator_args = ()
 
     extension_fns = []
     for fname in parameters.skqd.extensions:
@@ -187,7 +187,9 @@ def diagonalize_in_mode(
         if fname == "vertical_reflection":
             extension_fns.append(vertical_reflection(dual_lattice))
 
-    generator_fn = make_generator_fn(type(generators), skparams.num_gen, extension_fns)
+    generator_fn = make_generator_fn(
+        type(generators), input_shape(parameters), skparams.num_gen, extension_fns
+    )
 
     if not (mesh := get_abstract_mesh()).empty:
         axes = mesh.axis_names

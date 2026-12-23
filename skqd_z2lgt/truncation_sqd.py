@@ -87,46 +87,35 @@ def make_sampled_input(
 
 
 def make_generator_fn(
-    cls: type[nnx.Module], num_gen: int, extension_fns: list[Callable] | None = None
+    cls: type[nnx.Module],
+    shape: tuple[int, int, int],
+    num_gen: int,
+    extension_fns: list[Callable] | None = None,
 ) -> Callable:
     """Make the generator function."""
     if cls is ConditionalRBM:
 
         @nnx.vmap
         @nnx.scan(in_axes=(nnx.Carry, 0, 0), out_axes=(nnx.Carry, 0))
-        def generate_fn(generator, syndrome_batch, plaq_batch):
+        def generate_in_batches(generator, syndrome_batch, plaq_batch):
             flips = generator.sample(syndrome_batch, num_gen)
             # Skip the validity flag bit of plaquette data
             states = plaq_batch[None, :, 1:] ^ flips
-            return generator, states
-
-        def generate(generators, args):
-            """Generate states with a stack of CRBMs from batched syndrome and plaquette data."""
-            syndrome_data, plaq_data = args
-            shape = (np.prod(plaq_data.shape[:3]) * num_gen, plaq_data.shape[3] + 1)
-            gen_states = generate_fn(generators, syndrome_data, plaq_data)[1].reshape(shape)
-            return jnp.packbits(gen_states, axis=1)
+            return generator, jnp.packbits(states, axis=1)
 
     elif cls is ProductStateSampler:
 
-        @nnx.vmap
-        @nnx.scan(in_axes=(nnx.Carry, 0), out_axes=(nnx.Carry, 0))
-        def generate_fn(generator, batch):
-            states = generator.sample(batch.shape[0] * num_gen)
-            return generator, states
-
-        def generate(generators, args):
-            """Generate states with a stack of ProductStateSamplers."""
-            shape_struct = args[0]
-            shape = (np.prod(shape_struct.shape) * num_gen, generators.threshold.shape[-1])
-            gen_states = generate_fn(generators, shape_struct)[1].reshape(shape)
-            return jnp.packbits(gen_states, axis=1)
+        @nnx.scan(in_axes=(nnx.Carry,), out_axes=(nnx.Carry, 0), length=shape[1])
+        def generate_in_batches(generator):
+            states = generator.sample(shape[0] * shape[2] * num_gen)
+            return generator, jnp.packbits(states, axis=1)
 
     @nnx.jit
-    def generator_fn(generators, args):
-        states_p = generate(generators, args)
+    def generator_fn(generators, *args):
+        states_p = generate_in_batches(generators, *args)[1].reshape((np.prod(shape), -1))
         for fn in extension_fns:
             states_p = fn(states_p)
+
         return states_p
 
     return generator_fn
@@ -219,7 +208,7 @@ def single_sqd(
     carryover: Optional[tuple] = None,
     return_states: bool = False,
 ):
-    gen_states = generator_fn(generators, generator_args)
+    gen_states = generator_fn(generators, *generator_args)
     if carryover is None:
         carryover = jnp.empty_like(pt_core, shape=(0, pt_core.shape[1]))
     subspace = compose_subspace(gen_states, pt_core, carryover)
@@ -262,7 +251,7 @@ def iterative_sqd(
         return jnp.logical_and(iteration < num_iter, not_converged)
 
     def run_and_record(_iteration, _history, _carryover, _generators, return_states=True):
-        gen_states = generator_fn(_generators, generator_args)
+        gen_states = generator_fn(_generators, *generator_args)
         subspace = compose_subspace(gen_states, pt_core, _carryover)
         result = diagonalize_in_subspace(
             hamiltonian,
