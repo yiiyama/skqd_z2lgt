@@ -145,12 +145,15 @@ def best_n_states(probs, states_u, n, pt_max=None):
 
 
 def compose_subspace(
-    gen_states: NDArray,
+    states: NDArray,
     pt_core: NDArray,
-    carryover: NDArray,
+    carryover: NDArray | None = None,
 ) -> jax.Array:
-    if (axes := _sharding_axes(gen_states)) is None:
-        return jnp.concatenate([gen_states, pt_core, carryover], axis=0)
+    if carryover is None:
+        carryover = jnp.empty_like(states, shape=(0, states.shape[1]))
+
+    if (axes := _sharding_axes(states)) is None:
+        return jnp.concatenate([states, pt_core, carryover], axis=0)
 
     if _sharding_axes(pt_core) is None:
         mesh = get_abstract_mesh()
@@ -165,12 +168,16 @@ def compose_subspace(
     def concat(g, p, c):
         return jnp.concatenate([g, p, c], axis=0)
 
-    return concat(gen_states, pt_core, jax.reshard(carryover, P(axes, None)))
+    return concat(states, pt_core, jax.reshard(carryover, P(axes, None)))
 
 
 @nnx.jit(static_argnames=["return_best"])
 def diagonalize_in_subspace(
     hamiltonian: PauliSumXZ, subspace: jax.Array, return_best: int = 0, pt_max: int | None = None
+) -> (
+    tuple[float, int]
+    | tuple[float, jax.Array, jax.Array, jax.Array]
+    | tuple[float, jax.Array, jax.Array]
 ):
     options = SQDOptions(shard_bundle=0)
     eigval, eigvec, states_u = run_sqd(hamiltonian, subspace, options=options)
@@ -207,10 +214,8 @@ def single_sqd(
     pt_core: NDArray,
     carryover: Optional[tuple] = None,
     return_states: bool = False,
-):
+) -> tuple[float, int] | tuple[float, jax.Array, jax.Array, jax.Array]:
     gen_states = generator_fn(generators, *generator_args)
-    if carryover is None:
-        carryover = jnp.empty_like(pt_core, shape=(0, pt_core.shape[1]))
     subspace = compose_subspace(gen_states, pt_core, carryover)
     return diagonalize_in_subspace(hamiltonian, subspace, return_best=-1 if return_states else 0)
 
@@ -237,7 +242,7 @@ def iterative_sqd(
     init: Optional[tuple] = None,
     callback: Optional[Callable] = None,
     log_level: int = logging.INFO,
-):
+) -> tuple[int, tuple[jax.Array, jax.Array]]:
     def cond_fn(val):
         iteration, (energies, _) = val[:2]
         not_converged = (
