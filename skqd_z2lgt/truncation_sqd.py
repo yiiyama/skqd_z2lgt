@@ -185,7 +185,7 @@ def diagonalize_in_subspace(
     if return_best == 0:
         return eigval, jnp.sum(subspace_dim)
     if return_best == -1:
-        return eigval, eigvec, states_u, subspace_dim
+        return eigval, subspace_dim, eigvec, states_u
 
     probs = jnp.square(eigvec)
     if (axes := _sharding_axes(subspace)) is not None:
@@ -202,7 +202,7 @@ def diagonalize_in_subspace(
         states_u = jax.reshard(states_u, P(None, None))
 
     states = best_n_states(probs, states_u, return_best)[1]
-    return eigval, subspace_dim, states
+    return eigval, jnp.sum(subspace_dim), states
 
 
 @nnx.jit(static_argnames=["generator_fn", "return_states"])
@@ -213,11 +213,11 @@ def single_sqd(
     generator_args: tuple[Any, ...],
     pt_core: NDArray,
     carryover: Optional[tuple] = None,
-    return_states: bool = False,
+    return_eigvec: bool = False,
 ) -> tuple[float, int] | tuple[float, jax.Array, jax.Array, jax.Array]:
     gen_states = generator_fn(generators, *generator_args)
     subspace = compose_subspace(gen_states, pt_core, carryover)
-    return diagonalize_in_subspace(hamiltonian, subspace, return_best=-1 if return_states else 0)
+    return diagonalize_in_subspace(hamiltonian, subspace, return_best=-1 if return_eigvec else 0)
 
 
 @nnx.jit(
@@ -226,6 +226,7 @@ def single_sqd(
         "carryover_size",
         "num_iter",
         "callback",
+        "return_eigvec",
         "log_level",
     ]
 )
@@ -241,6 +242,7 @@ def iterative_sqd(
     tol: float,
     init: Optional[tuple] = None,
     callback: Optional[Callable] = None,
+    return_eigvec: bool = False,
     log_level: int = logging.INFO,
 ) -> tuple[int, tuple[jax.Array, jax.Array]]:
     def cond_fn(val):
@@ -255,33 +257,48 @@ def iterative_sqd(
         ) > tol
         return jnp.logical_and(iteration < num_iter, not_converged)
 
-    def run_and_record(_iteration, _history, _carryover, _generators, return_states=True):
+    def run_and_record(
+        _iteration, _history, _carryover, _generators, _callback=None, return_mode="carryover"
+    ):
         gen_states = generator_fn(_generators, *generator_args)
         subspace = compose_subspace(gen_states, pt_core, _carryover)
-        result = diagonalize_in_subspace(
-            hamiltonian,
-            subspace,
-            return_best=_carryover.shape[0] if return_states else 0,
-            pt_max=pt_max,
-        )
+
+        match return_mode:
+            case "carryover":
+                return_best = _carryover.shape[0]
+            case "eigval":
+                return_best = 0
+            case "eigvec":
+                return_best = -1
+
+        result = diagonalize_in_subspace(hamiltonian, subspace, return_best, pt_max)
         eigval, subspace_dim = result[:2]
         if log_level <= logging.INFO:
             jax.debug.print("Iteration {}: energy {}", _iteration, eigval)
+
+        # subspace_dim is a 1D array if subspace is sharded and return_best is -1
+        subspace_dim_total = jnp.sum(subspace_dim)
         _history = (
             _history[0].at[_iteration].set(eigval),
-            _history[1].at[_iteration].set(subspace_dim),
+            _history[1].at[_iteration].set(subspace_dim_total),
         )
 
-        if return_states and callback is not None:
-            io_callback(callback, None, _iteration, result, _history, _generators)
+        if _callback is not None:
+            io_callback(_callback, None, _iteration, result, _history, _generators)
 
-        if return_states:
-            return _history, result[2]
-        return _history
+        match return_mode:
+            case "carryover":
+                return _history, result[2]
+            case "eigval":
+                return _history
+            case "eigvec":
+                return _history, result[1:]
 
     def body_fn(val):
         _iteration, _history, _carryover, _generators = val
-        _history, _carryover = run_and_record(_iteration, _history, _carryover, _generators)
+        _history, _carryover = run_and_record(
+            _iteration, _history, _carryover, _generators, _callback=callback
+        )
         return (_iteration + 1, _history, _carryover, _generators)
 
     if init is None:
@@ -307,5 +324,6 @@ def iterative_sqd(
             tol,
         )
 
-    history = run_and_record(iteration, history, selected_states, generators, return_states=False)
-    return iteration + 1, history
+    return_mode = "eigvec" if return_eigvec else "eigval"
+    final = run_and_record(iteration, history, selected_states, generators, return_mode=return_mode)
+    return iteration + 1, final

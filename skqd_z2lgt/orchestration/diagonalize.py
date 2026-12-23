@@ -229,18 +229,19 @@ def diagonalize_in_mode(
             generator_args,
             pt_core,
             carryover=carryover,
-            return_states=save_eigvec,
+            return_eigvec=save_eigvec,
         )
         if profile:
             jax.profiler.stop_trace()
+
+        eigval, subspace_dim = result[:2]
         if save_eigvec:
-            eigval, eigvec, states_u, subspace_dim = result
+            eigvec, states_u = result[2:]
             eigvec, basis_states = format_eigvec(
                 eigvec, states_u, hamiltonian.num_qubits, subspace_dim
             )
             save_skqd_eigvec(parameters, mode, eigval, basis_states, hamiltonian.num_qubits, eigvec)
         else:
-            eigval, subspace_dim = result
             save_skqd_result(parameters, mode, eigval[None], subspace_dim[None])
 
         info(logger, "Diagonalization completed. Energy %f, subspace dim %d", eigval, subspace_dim)
@@ -265,7 +266,7 @@ def diagonalize_in_mode(
 
     if profile:
         jax.profiler.start_trace(profile)
-    niter, history = iterative_sqd(
+    niter, result = iterative_sqd(
         hamiltonian,
         generator_fn,
         generators,
@@ -277,9 +278,17 @@ def diagonalize_in_mode(
         skparams.energy_convergence,
         init=init,
         callback=callback,
+        return_eigvec=save_eigvec,
     )
     if profile:
         jax.profiler.stop_trace()
+
+    if save_eigvec:
+        history, (subspace_dim, eigvec, states_u) = result
+        eigvec, basis_states = format_eigvec(eigvec, states_u, hamiltonian.num_qubits, subspace_dim)
+        save_skqd_eigvec(parameters, mode, eigval, basis_states, hamiltonian.num_qubits, eigvec)
+    else:
+        history = result
 
     energies = history[0][:niter]
     subspace_dims = history[1][:niter]
@@ -292,7 +301,6 @@ def diagonalize_in_mode(
         energies[-1],
         subspace_dims[-1],
     )
-
     return float(energies[-1])
 
 
