@@ -5,6 +5,7 @@ from typing import Optional
 import h5py
 import numpy as np
 from heavyhex_qft.triangular_z2 import TriangularZ2Lattice
+from numpy.typing import NDArray
 from pymatching import Matching
 from scipy.sparse import csc_matrix
 
@@ -14,12 +15,15 @@ def read_bits(
     num_bits: Optional[int] = None,
     align: str = "left",
     offset: int = 0,
+    idx: slice | NDArray | None = None,
 ) -> np.ndarray:
     bits = np.unpackbits(dataset, axis=-1)
     num_bits = num_bits or dataset.attrs["num_bits"]
+    if idx is None:
+        idx = slice(None)
     if align == "left":
-        return bits[..., offset : num_bits + offset]
-    return bits[..., -(offset + num_bits) : bits.shape[-1] - offset]
+        return bits[idx, offset : num_bits + offset]
+    return bits[idx, -(offset + num_bits) : bits.shape[-1] - offset]
 
 
 def save_bits(group: h5py.Group, name: str, bits: np.ndarray) -> h5py.Dataset:

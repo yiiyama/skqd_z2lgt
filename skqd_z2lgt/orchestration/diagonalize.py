@@ -9,6 +9,8 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 from flax import nnx
+from jax.sharding import PartitionSpec as P
+from jax.sharding import get_abstract_mesh
 from rqutils.paulis.symplectic import PauliSumXZ
 from rqutils.sqd import format_eigvec
 
@@ -27,10 +29,10 @@ from skqd_z2lgt.recovery.crbm import ConditionalRBM
 from skqd_z2lgt.recovery.extensions import vertical_reflection
 from skqd_z2lgt.truncation_sqd import (
     ProductStateSampler,
-    generate_random,
-    generate_recovery,
     iterative_sqd,
+    make_generator_fn,
     make_pt_core,
+    make_sampled_input,
     single_sqd,
 )
 
@@ -43,24 +45,27 @@ except (ImportError, RuntimeError):
 def prepare_data(parameters: Parameters) -> tuple[jax.Array, jax.Array]:
     """Pad and reshape the data to be batch-processable and return as stacks."""
     shots = parameters.runtime.shots_exp
+    if (mesh := get_abstract_mesh()).empty:
+        device_total = shots
+        num_local_devices = 1
+    else:
+        device_total = np.ceil(shots / mesh.size).astype(int)
+        num_local_devices = len(mesh.local_devices)
+
     batch_size = parameters.crbm.gen_batch_size
-    num_batches = int(np.ceil(shots / batch_size).astype(int))
-    residue = num_batches * batch_size - shots
+    batches_per_device = int(np.ceil(device_total / batch_size).astype(int))
+    batches_per_process = batches_per_device * num_local_devices
+    process_total = batches_per_process * batch_size
+    pid = jax.process_index()
+    idx = slice(process_total * pid, process_total * (pid + 1))
 
-    exp_data = load_reco(parameters, etype="exp")
-    syndrome_data = []
-    plaq_data = []
-    for idt in range(len(parameters.circuit.dts)):
-        for istep in range(len(parameters.circuit.sampled_steps)):
-            syndrome, plaq = exp_data[idt][istep]
-            if residue != 0:
-                syndrome = np.pad(syndrome, [(0, residue), (0, 0)])
-                plaq = np.pad(plaq, [(0, residue), (0, 0)])
-            syndrome_data.append(syndrome.reshape((num_batches, batch_size, -1)))
-            plaq_data.append(plaq.reshape((num_batches, batch_size, -1)))
+    exp_data = load_reco(parameters, etype="exp", idx=idx)
+    syndrome_data, plaq_data = make_sampled_input(exp_data, batches_per_process, batch_size)
+    if not mesh.empty:
+        pspec = P(None, mesh.axis_names, None, None)
+        syndrome_data = jax.make_array_from_process_local_data(pspec, syndrome_data)
+        plaq_data = jax.make_array_from_process_local_data(pspec, plaq_data)
 
-    syndrome_data = jnp.stack(syndrome_data)
-    plaq_data = jnp.stack(plaq_data)
     return syndrome_data, plaq_data
 
 
@@ -98,7 +103,6 @@ def new_local_generator(parameters, idt, step):
 
 def prepare_local_generators(parameters: Parameters) -> ConditionalRBM:
     """Return stacked (as pytrees) RandomExcitation generators."""
-
     crbm_models = []
     for idt in range(len(parameters.circuit.dts)):
         for step in parameters.circuit.sampled_steps:
@@ -154,61 +158,66 @@ def diagonalize_in_mode(
 ) -> float:
     """Project and diagonalize the Hamiltonian with CRBM or local configuration recovery."""
     logger = logger or logging.getLogger(__name__)
-    proc_id = jax.process_index()
     skparams = parameters.skqd
 
-    def loginfo(msg, *args):
-        if proc_id == 0:
-            logger.info(msg, *args)
-
-    if mode == "cr":
-        loginfo("Loading and stacking CRBM models")
-        generators = prepare_crbm_models(parameters)
-        generator_fn = generate_recovery
-        generator_args = prepare_data(parameters)
-    elif mode == "lo":
-        loginfo("Using the mean of reference circuit data as single-plaquette probability")
-        generators = prepare_local_generators(parameters)
-        generator_fn = generate_recovery
-        generator_args = prepare_data(parameters)
-    elif mode == "cl":
-        loginfo("Sampling from product states")
-        generators = prepare_random_generators(parameters)
-        generator_fn = generate_random
-        generator_args = prepare_shape_struct(parameters)
-
-    loginfo("Setting up the Hamiltonian")
+    info(logger, "Setting up the Hamiltonian")
     dual_lattice = make_dual_lattice(parameters)
     hamiltonian = PauliSumXZ.from_paulisum(
         dual_lattice.make_hamiltonian(parameters.lgt.plaquette_energy), add_padding=True
     )
-    loginfo("Generating the PT core (<=%d excitations)", skparams.pt_core_max)
+    info(logger, "Generating the PT core (<=%d excitations)", skparams.pt_core_max)
     pt_core = make_pt_core(hamiltonian.num_qubits, skparams.pt_core_max)
 
+    if mode == "cr":
+        info(logger, "Loading and stacking CRBM models")
+        generators = prepare_crbm_models(parameters)
+        generator_args = prepare_data(parameters)
+    elif mode == "lo":
+        info(logger, "Using the mean of reference circuit data as single-plaquette probability")
+        generators = prepare_local_generators(parameters)
+        generator_args = prepare_data(parameters)
+    elif mode == "cl":
+        info(logger, "Sampling from product states")
+        generators = prepare_random_generators(parameters)
+        generator_args = prepare_shape_struct(parameters)
+
     extension_fns = []
-    for fname in skparams.extensions:
-        loginfo("Setting up CR extension %s", fname)
+    for fname in parameters.skqd.extensions:
         # Potentially set up a dict with factory functions
         if fname == "vertical_reflection":
             extension_fns.append(vertical_reflection(dual_lattice))
 
-    extension = None
-    if extension_fns:
+    generator_fn = make_generator_fn(type(generators), skparams.num_gen, extension_fns)
 
-        def extension(states_p):
-            for fn in extension_fns:
-                states_p = fn(states_p)
-            return states_p
+    if not (mesh := get_abstract_mesh()).empty:
+        axes = mesh.axis_names
+
+        if skparams.carryover % mesh.size != 0:
+            raise ValueError("Carryover size is not divisible by the number of devices")
+
+        if (r := pt_core.shape[0] % mesh.size) != 0:
+            pt_core = np.pad(pt_core, [(mesh.size - r, 0), (0, 0)], constant_values=255)
+        pt_core = jax.device_put(pt_core, P(axes, None))
+
+        if type(generators) is ConditionalRBM:
+            p_data = P(None, axes, None, None)
+            args_specs = (p_data, p_data)
+        elif type(generators) is ProductStateSampler:
+            args_specs = (P(),)
+
+        generator_fn = nnx.shard_map(
+            generator_fn, in_specs=(P(), args_specs), out_specs=P(axes, None)
+        )
 
     if resume:
-        loginfo("Loading snapshot")
+        info(logger, "Loading snapshot")
         niter, history, carryover = load_snapshot(parameters, mode, generators)
     else:
         initialize_skqd_snapshot(parameters, mode)
         carryover = None
 
     if skparams.max_iterations == 0:
-        loginfo("Running single SKQD instance")
+        info(logger, "Running single SKQD instance")
         if profile:
             jax.profiler.start_trace(profile)
         result = single_sqd(
@@ -216,9 +225,7 @@ def diagonalize_in_mode(
             generator_fn,
             generators,
             generator_args,
-            skparams.num_gen,
             pt_core,
-            extension=extension,
             carryover=carryover,
             return_states=save_eigvec,
         )
@@ -229,14 +236,12 @@ def diagonalize_in_mode(
             eigvec, basis_states = format_eigvec(
                 eigvec, states_u, hamiltonian.num_qubits, subspace_dim
             )
-            save_skqd_eigvec(
-                parameters, mode, eigval, subspace_dim, basis_states, hamiltonian.num_qubits, eigvec
-            )
+            save_skqd_eigvec(parameters, mode, eigval, basis_states, hamiltonian.num_qubits, eigvec)
         else:
             eigval, subspace_dim = result
             save_skqd_result(parameters, mode, eigval[None], subspace_dim[None])
 
-        loginfo("Diagonalization completed. Energy %f, subspace dim %d", eigval, subspace_dim)
+        info(logger, "Diagonalization completed. Energy %f, subspace dim %d", eigval, subspace_dim)
         return float(eigval)
 
     def callback(iteration, result, history, gens):
@@ -244,7 +249,8 @@ def diagonalize_in_mode(
             parameters, mode, iteration, history, result[2], gens.rngs.sample.count.get_value()
         )
 
-    loginfo(
+    info(
+        logger,
         "Starting SKQD iterations. Max iterations %d, convergence tolerance %.1e",
         skparams.max_iterations,
         skparams.energy_convergence,
@@ -262,13 +268,11 @@ def diagonalize_in_mode(
         generator_fn,
         generators,
         generator_args,
-        skparams.num_gen,
         pt_core,
         skparams.pt_core_max,
         skparams.carryover,
         skparams.max_iterations,
         skparams.energy_convergence,
-        extension=extension,
         init=init,
         callback=callback,
     )
@@ -279,7 +283,8 @@ def diagonalize_in_mode(
     subspace_dims = history[1][:niter]
     save_skqd_result(parameters, mode, energies, subspace_dims)
 
-    loginfo(
+    info(
+        logger,
         "Diagonalization completed after %d iterations. Final energy %f, subspace dim %d",
         niter,
         energies[-1],
@@ -311,6 +316,11 @@ def get_expected_footprint(parameters: Parameters):
     # ⌈(nq+1)/8⌉ bytes per state, N+pt_core states
     states_size = np.ceil((num_p + 1) / 8).astype(int) * (subspace_size + pt_core_size)
     return xcache_size + vectors_size + states_size
+
+
+def info(logger, msg, *args):
+    if jax.process_index() == 0:
+        logger.info(msg, *args)
 
 
 if __name__ == "__main__":

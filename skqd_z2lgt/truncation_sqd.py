@@ -3,6 +3,7 @@
 import logging
 import math
 from collections.abc import Callable
+from itertools import chain
 from typing import Any, Optional
 
 import jax
@@ -15,6 +16,8 @@ from jax.sharding import get_abstract_mesh
 from numpy.typing import NDArray
 from rqutils.paulis.symplectic import PauliSumXZ
 from rqutils.sqd import SQDOptions, _sharding_axes, pack_eigvec, run_sqd
+
+from skqd_z2lgt.recovery.crbm import ConditionalRBM
 
 
 def make_pt_core(
@@ -65,23 +68,68 @@ def make_pt_core(
     return all_states
 
 
-@nnx.jit(static_argnames=["num_gen"])
-def generate_recovery(generators, num_gen, args):
-    """Generate states with a stack of CRBMs from batched syndrome and plaquette data."""
-
-    @nnx.vmap
-    @nnx.scan(in_axes=(nnx.Carry, 0, 0), out_axes=(nnx.Carry, 0))
-    def generate_fn(generator, syndrome_batch, plaq_batch):
-        flips = generator.sample(syndrome_batch, num_gen)
-        states = plaq_batch[None, :, :] ^ flips
+def make_sampled_input(
+    exp_data: list[list[tuple[NDArray, NDArray]]], num_batches: int, batch_size: int
+) -> tuple[jax.Array, jax.Array]:
+    """Construct the syndrome and plaquette arrays to be passed to the generator."""
+    syndrome_data = []
+    plaq_data = []
+    for syndrome, plaq in chain.from_iterable(exp_data):
         # Pad with an extra bit for sqd
-        states = jnp.pad(states, [(0, 0), (0, 0), (1, 0)])
-        return generator, states
+        plaq = np.pad(plaq, [(0, 0), (1, 0)])
+        if (deficit := num_batches * batch_size - syndrome.shape[0]) != 0:
+            syndrome = np.pad(syndrome, [(0, deficit), (0, 0)])
+            plaq = np.pad(plaq, [(0, deficit), (0, 0)], constant_values=1)
+        syndrome_data.append(syndrome.reshape((num_batches, batch_size, -1)))
+        plaq_data.append(plaq.reshape((num_batches, batch_size, -1)))
 
-    syndrome_data, plaq_data = args
-    shape = (np.prod(plaq_data.shape[:3]) * num_gen, plaq_data.shape[3] + 1)
-    gen_states = generate_fn(generators, syndrome_data, plaq_data)[1].reshape(shape)
-    return jnp.packbits(gen_states, axis=1)
+    return np.stack(syndrome_data), np.stack(plaq_data)
+
+
+def make_generator_fn(
+    cls: type[nnx.Module], num_gen: int, extension_fns: list[Callable] | None = None
+) -> Callable:
+    """Make the generator function."""
+    if cls is ConditionalRBM:
+
+        @nnx.vmap
+        @nnx.scan(in_axes=(nnx.Carry, 0, 0), out_axes=(nnx.Carry, 0))
+        def generate_fn(generator, syndrome_batch, plaq_batch):
+            flips = generator.sample(syndrome_batch, num_gen)
+            # Skip the validity flag bit of plaquette data
+            states = plaq_batch[None, :, 1:] ^ flips
+            return generator, states
+
+        def generate(generators, args):
+            """Generate states with a stack of CRBMs from batched syndrome and plaquette data."""
+            syndrome_data, plaq_data = args
+            shape = (np.prod(plaq_data.shape[:3]) * num_gen, plaq_data.shape[3] + 1)
+            gen_states = generate_fn(generators, syndrome_data, plaq_data)[1].reshape(shape)
+            return jnp.packbits(gen_states, axis=1)
+
+    elif cls is ProductStateSampler:
+
+        @nnx.vmap
+        @nnx.scan(in_axes=(nnx.Carry, 0), out_axes=(nnx.Carry, 0))
+        def generate_fn(generator, batch):
+            states = generator.sample(batch.shape[0] * num_gen)
+            return generator, states
+
+        def generate(generators, args):
+            """Generate states with a stack of ProductStateSamplers."""
+            shape_struct = args[0]
+            shape = (np.prod(shape_struct.shape) * num_gen, generators.threshold.shape[-1])
+            gen_states = generate_fn(generators, shape_struct)[1].reshape(shape)
+            return jnp.packbits(gen_states, axis=1)
+
+    @nnx.jit
+    def generator_fn(generators, args):
+        states_p = generate(generators, args)
+        for fn in extension_fns:
+            states_p = fn(states_p)
+        return states_p
+
+    return generator_fn
 
 
 class ProductStateSampler(nnx.Module):
@@ -99,22 +147,6 @@ class ProductStateSampler(nnx.Module):
         return jnp.asarray(uvalues < self.threshold, dtype=np.uint8)
 
 
-@nnx.jit(static_argnames=["num_gen"])
-def generate_random(generators, num_gen, args):
-    """Generate states with a stack of ProductStateSamplers."""
-
-    @nnx.vmap
-    @nnx.scan(in_axes=(nnx.Carry, 0), out_axes=(nnx.Carry, 0))
-    def generate_fn(generator, batch):
-        states = generator.sample(batch.shape[0] * num_gen)
-        return generator, states
-
-    shape_struct = args[0]
-    shape = (np.prod(shape_struct.shape) * num_gen, generators.threshold.shape[-1])
-    gen_states = generate_fn(generators, shape_struct)[1].reshape(shape)
-    return jnp.packbits(gen_states, axis=1)
-
-
 def best_n_states(probs, states_u, n, pt_max=None):
     counts = jnp.sum(jnp.bitwise_count(states_u), axis=1)
     if pt_max is not None:
@@ -130,6 +162,15 @@ def compose_subspace(
 ) -> jax.Array:
     if (axes := _sharding_axes(gen_states)) is None:
         return jnp.concatenate([gen_states, pt_core, carryover], axis=0)
+
+    if _sharding_axes(pt_core) is None:
+        mesh = get_abstract_mesh()
+        nshards = int(np.prod([mesh.shape[axis] for axis in axes]))
+        if (r := pt_core.shape[0] % nshards) != 0:
+            pt_core = jnp.concatenate(
+                [pt_core, jnp.zeros_like(pt_core, shape=(nshards - r, pt_core.shape[1]))], axis=0
+            )
+        pt_core = jax.reshard(pt_core, P(axes, None))
 
     @jax.shard_map(in_specs=(P(axes, None),) * 3, out_specs=P(axes, None))
     def concat(g, p, c):
@@ -168,21 +209,17 @@ def diagonalize_in_subspace(
     return eigval, subspace_dim, states
 
 
-@nnx.jit(static_argnames=["generator_fn", "num_gen", "extension", "return_states"])
+@nnx.jit(static_argnames=["generator_fn", "return_states"])
 def single_sqd(
     hamiltonian: PauliSumXZ,
     generator_fn: Callable,
     generators: nnx.Module,
     generator_args: tuple[Any, ...],
-    num_gen: int,
     pt_core: NDArray,
-    extension: Optional[Callable] = None,
     carryover: Optional[tuple] = None,
     return_states: bool = False,
 ):
-    gen_states = generator_fn(generators, num_gen, generator_args)
-    if extension is not None:
-        gen_states = extension(gen_states)
+    gen_states = generator_fn(generators, generator_args)
     if carryover is None:
         carryover = jnp.empty_like(pt_core, shape=(0, pt_core.shape[1]))
     subspace = compose_subspace(gen_states, pt_core, carryover)
@@ -192,10 +229,8 @@ def single_sqd(
 @nnx.jit(
     static_argnames=[
         "generator_fn",
-        "num_gen",
         "carryover_size",
         "num_iter",
-        "extension",
         "callback",
         "log_level",
     ]
@@ -205,13 +240,11 @@ def iterative_sqd(
     generator_fn: Callable,
     generators: nnx.Module,
     generator_args: tuple[Any, ...],
-    num_gen: int,
     pt_core: NDArray,
     pt_max: int,
     carryover_size: int,
     num_iter: int,
     tol: float,
-    extension: Optional[Callable] = None,
     init: Optional[tuple] = None,
     callback: Optional[Callable] = None,
     log_level: int = logging.INFO,
@@ -229,9 +262,7 @@ def iterative_sqd(
         return jnp.logical_and(iteration < num_iter, not_converged)
 
     def run_and_record(_iteration, _history, _carryover, _generators, return_states=True):
-        gen_states = generator_fn(_generators, num_gen, generator_args)
-        if extension is not None:
-            gen_states = extension(gen_states)
+        gen_states = generator_fn(_generators, generator_args)
         subspace = compose_subspace(gen_states, pt_core, _carryover)
         result = diagonalize_in_subspace(
             hamiltonian,
@@ -284,11 +315,3 @@ def iterative_sqd(
 
     history = run_and_record(iteration, history, selected_states, generators, return_states=False)
     return iteration + 1, history
-
-    # states_list = [gen_states, pt_core, carryover]
-    # if (
-    #     not (mesh := get_abstract_mesh()).empty
-    #     and (resid := sum(arr.shape[0] for arr in states_list) % mesh.size) != 0
-    # ):
-    #     states_list.append(jnp.zeros((mesh.size - resid, gen_states.shape[-1]), dtype=np.uint8))
-    # states_p = jnp.concatenate(states_list, axis=0)

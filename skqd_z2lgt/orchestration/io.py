@@ -8,6 +8,7 @@ from typing import Optional
 import h5py
 import jax
 import numpy as np
+from numpy.typing import NDArray
 from qiskit.primitives import BitArray
 from scipy.sparse import csr_array
 
@@ -131,6 +132,7 @@ def load_reco(
     etype: Optional[str] = None,
     idt: Optional[int] = None,
     step: Optional[int] = None,
+    idx: slice | NDArray | None = None,
 ) -> (
     tuple[list[list[RecoData]], list[list[RecoData]]]
     | list[list[RecoData]]
@@ -142,13 +144,13 @@ def load_reco(
     def read_reco_data(et, itm, st):
         path = Path(parameters.pkgpath) / "data" / "reco" / f"{et}_dt{itm}_k{st}.h5"
         with h5py.File(path, "r", libver="latest") as source:
-            return tuple(read_bits(source[name]) for name in ["syndrome", "plaq"])
+            return tuple(read_bits(source[name], idx=idx) for name in ["syndrome", "plaq"])
 
     def read_dt_data(et, itm):
         return [read_reco_data(et, itm, st) for st in parameters.circuit.sampled_steps]
 
     def read_et_data(et):
-        return [read_dt_data(et, itm) for itm in range(len(parameters.circuit.dts))]
+        return [read_dt_data(et, itm) for itm in idx(len(parameters.circuit.dts))]
 
     if etype is None:
         return tuple(read_et_data(et) for et in ["exp", "ref"])
@@ -238,7 +240,6 @@ def save_skqd_eigvec(
     parameters: Parameters,
     mode: str,
     energy: np.ndarray,
-    subspace_dim: int,
     states_p: jax.Array,
     num_bits: int,
     eigvec: jax.Array,
@@ -250,7 +251,6 @@ def save_skqd_eigvec(
     if jax.process_index() == 0:
         with h5py.File(path, "w", libver="latest") as out:
             out.create_dataset("energy", data=energy)
-            out.create_dataset("subspace_dim", data=subspace_dim)
             dataset = out.create_dataset("states_p", shape=states_p.shape, dtype=states_p.dtype)
             dataset.attrs["num_bits"] = num_bits
 
