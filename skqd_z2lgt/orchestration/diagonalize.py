@@ -43,6 +43,7 @@ except (ImportError, RuntimeError):
 
 
 def input_shape(parameters: Parameters) -> tuple[int, int, int]:
+    """Per-device input shape (dataset and batch dimensions)."""
     num_datasets = len(parameters.circuit.dts) * len(parameters.circuit.sampled_steps)
     shots = parameters.runtime.shots_exp
     if (mesh := get_abstract_mesh()).empty:
@@ -60,7 +61,7 @@ def prepare_data(parameters: Parameters) -> tuple[jax.Array, jax.Array]:
     if (mesh := get_abstract_mesh()).empty:
         num_local_devices = 1
     else:
-        num_local_devices = len(mesh.local_devices)
+        num_local_devices = len(jax.local_devices())
 
     batches_per_device, batch_size = input_shape(parameters)[1:]
     batches_per_process = batches_per_device * num_local_devices
@@ -85,8 +86,7 @@ def prepare_crbm_models(parameters: Parameters) -> ConditionalRBM:
         for step in parameters.circuit.sampled_steps:
             crbm_models.append(load_model(parameters, idt, step))
 
-    crbm_models = jax.tree.map(lambda *xs: jnp.stack(xs), *crbm_models)
-    return crbm_models
+    return stack_modules(crbm_models)
 
 
 def new_local_generator(parameters, idt, step):
@@ -108,26 +108,33 @@ def prepare_local_generators(parameters: Parameters) -> ConditionalRBM:
         for step in parameters.circuit.sampled_steps:
             crbm_models.append(new_local_generator(parameters, idt, step))
 
-    crbm_models = jax.tree.map(lambda *xs: jnp.stack(xs), *crbm_models)
-    return crbm_models
+    return stack_modules(crbm_models)
 
 
-def prepare_random_generators(parameters: Parameters) -> ProductStateSampler:
+def prepare_random_generator(parameters: Parameters) -> ProductStateSampler:
     """Return stacked (as pytrees) RandomExcitation generators."""
     lattice = make_lattice(parameters)
     num_qubits = lattice.num_active_plaquettes
-    generators = []
-    for idt, dt in enumerate(parameters.circuit.dts):
-        for istep in range(len(parameters.circuit.sampled_steps)):
-            seed_sample = parameters.crbm.seed_sample
-            seed_sample += idt * len(parameters.circuit.sampled_steps) + istep
-            rngs = nnx.Rngs(sample=seed_sample)
-            angle = -2.0 * parameters.lgt.plaquette_energy * dt
-            sampler = ProductStateSampler(num_qubits, angle, rngs=rngs)
-            generators.append(sampler)
+    rngs = nnx.Rngs(sample=parameters.crbm.seed_sample)
+    angle = -2.0 * parameters.lgt.plaquette_energy * parameters.circuit.dts[0]
+    return stack_modules([ProductStateSampler(num_qubits, angle, rngs=rngs)])
 
-    generators = jax.tree.map(lambda *xs: jnp.stack(xs), *generators)
-    return generators
+
+def stack_modules(modules: list[nnx.Module]):
+    """Stack the nnx Modules over axis 0, or tile and shard the stacked modules."""
+    if (mesh := get_abstract_mesh()).empty:
+        return jax.tree.map(lambda *xs: jnp.stack(xs), *modules)
+
+    # Tile the stacked modules before sharding
+    stacked_module = jax.tree.map(
+        lambda *xs: jnp.tile(jnp.stack(xs), (mesh.size,) + (1,) * len(xs[0].shape)), *modules
+    )
+    # Split the rngs of each module so that each shard gets a different seed
+    stacked_module.rngs = jax.tree.map(
+        lambda *xs: jnp.stack(xs, axis=1).reshape(-1),
+        *[module.rngs.split(mesh.size) for module in modules],
+    )
+    return jax.device_put(stacked_module, P(mesh.axis_names))
 
 
 def load_snapshot(parameters: Parameters, mode: str, generators: ConditionalRBM):
@@ -144,7 +151,10 @@ def load_snapshot(parameters: Parameters, mode: str, generators: ConditionalRBM)
         if MPI and MPI.COMM_WORLD.Get_size() != 1:
             MPI.COMM_WORLD.bcast("ready", root=0)
 
+    if not get_abstract_mesh().empty:
+        counts = jax.reshard(counts, P(None))
     generators.rngs.sample.count.set_value(counts)
+
     return (iteration + 1, history, carryover)
 
 
@@ -178,7 +188,7 @@ def diagonalize_in_mode(
         generator_args = prepare_data(parameters)
     elif mode == "cl":
         info(logger, "Sampling from product states")
-        generators = prepare_random_generators(parameters)
+        generators = prepare_random_generator(parameters)
         generator_args = ()
 
     extension_fns = []
@@ -201,22 +211,19 @@ def diagonalize_in_mode(
             pt_core = np.pad(pt_core, [(mesh.size - r, 0), (0, 0)], constant_values=255)
         pt_core = jax.device_put(pt_core, P(axes, None))
 
+        in_specs = (P(axes),)  # generators are sharded along the first axis
         if type(generators) is ConditionalRBM:
             p_data = P(None, axes, None, None)
-            args_specs = (p_data, p_data)
-        elif type(generators) is ProductStateSampler:
-            args_specs = (P(),)
+            in_specs += (p_data, p_data)
 
         generator_fn = nnx.shard_map(
-            generator_fn, in_specs=(P(), args_specs), out_specs=P(axes, None)
+            generator_fn, mesh=mesh, in_specs=in_specs, out_specs=P(axes, None)
         )
 
+    carryover = None
     if resume:
         info(logger, "Loading snapshot")
         niter, history, carryover = load_snapshot(parameters, mode, generators)
-    else:
-        initialize_skqd_snapshot(parameters, mode)
-        carryover = None
 
     if skparams.max_iterations == 0:
         info(logger, "Running single SKQD instance")
@@ -244,13 +251,22 @@ def diagonalize_in_mode(
         else:
             save_skqd_result(parameters, mode, eigval[None], subspace_dim[None])
 
-        info(logger, "Diagonalization completed. Energy %f, subspace dim %d", eigval, subspace_dim)
+        info(
+            logger,
+            "Diagonalization completed. Energy %f, subspace dim %d",
+            eigval,
+            np.sum(subspace_dim),
+        )
         return float(eigval)
 
-    def callback(iteration, result, history, gens):
-        save_skqd_snapshot(
-            parameters, mode, iteration, history, result[2], gens.rngs.sample.count.get_value()
-        )
+    if resume:
+        init = (niter, history, carryover)
+    else:
+        initialize_skqd_snapshot(parameters, mode)
+        init = None
+
+    def callback(iteration, result, history, gen_counts):
+        save_skqd_snapshot(parameters, mode, iteration, history, result[2], gen_counts)
 
     info(
         logger,
@@ -258,11 +274,6 @@ def diagonalize_in_mode(
         skparams.max_iterations,
         skparams.energy_convergence,
     )
-
-    if carryover is None:
-        init = None
-    else:
-        init = (niter, history, carryover)
 
     if profile:
         jax.profiler.start_trace(profile)
@@ -286,7 +297,9 @@ def diagonalize_in_mode(
     if save_eigvec:
         history, (subspace_dim, eigvec, states_u) = result
         eigvec, basis_states = format_eigvec(eigvec, states_u, hamiltonian.num_qubits, subspace_dim)
-        save_skqd_eigvec(parameters, mode, eigval, basis_states, hamiltonian.num_qubits, eigvec)
+        save_skqd_eigvec(
+            parameters, mode, history[0][niter - 1], basis_states, hamiltonian.num_qubits, eigvec
+        )
     else:
         history = result
 
@@ -347,7 +360,6 @@ if __name__ == "__main__":
     parser.add_argument("mode")
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--niter", type=int)
-    parser.add_argument("--single", action="store_true")
     parser.add_argument("--eigvec", action="store_true")
     parser.add_argument("--mpi", nargs="?", const=True)
     parser.add_argument("--gpus", help="CUDA_VISIBLE_DEVICES")
@@ -369,10 +381,9 @@ if __name__ == "__main__":
 
     direct_sharding(options.mpi, options.gpus)
     parameters = open_output(options.pkgpath)
-    if options.single:
-        parameters.skqd.max_iterations = 0
-    elif options.niter:
+    if options.niter is not None:
         parameters.skqd.max_iterations = options.niter
+
     diagonalize_in_mode(
         parameters,
         options.mode,

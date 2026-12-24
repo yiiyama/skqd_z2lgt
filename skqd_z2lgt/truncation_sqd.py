@@ -99,20 +99,23 @@ def make_generator_fn(
         @nnx.scan(in_axes=(nnx.Carry, 0, 0), out_axes=(nnx.Carry, 0))
         def generate_in_batches(generator, syndrome_batch, plaq_batch):
             flips = generator.sample(syndrome_batch, num_gen)
+            states = jnp.broadcast_to(plaq_batch, (num_gen,) + plaq_batch.shape)
             # Skip the validity flag bit of plaquette data
-            states = plaq_batch[None, :, 1:] ^ flips
-            return generator, jnp.packbits(states, axis=1)
+            states = states.at[:, :, 1:].set(plaq_batch[None, :, 1:] ^ flips)
+            return generator, jnp.packbits(states, axis=-1)
 
     elif cls is ProductStateSampler:
-
+        # generators in the cl mode is actually a singleton but is provided as a single-element
+        # array when passed to generate_in_batches to align the code structure with the other modes
+        @nnx.vmap
         @nnx.scan(in_axes=(nnx.Carry,), out_axes=(nnx.Carry, 0), length=shape[1])
         def generate_in_batches(generator):
             states = generator.sample(shape[0] * shape[2] * num_gen)
-            return generator, jnp.packbits(states, axis=1)
+            return generator, jnp.packbits(states, axis=-1)
 
     @nnx.jit
     def generator_fn(generators, *args):
-        states_p = generate_in_batches(generators, *args)[1].reshape((np.prod(shape), -1))
+        states_p = generate_in_batches(generators, *args)[1].reshape((np.prod(shape) * num_gen, -1))
         for fn in extension_fns:
             states_p = fn(states_p)
 
@@ -192,20 +195,21 @@ def diagonalize_in_subspace(
         mesh = get_abstract_mesh()
         nshards = int(np.prod([mesh.shape[axis] for axis in axes]))
         if return_best < probs.shape[0] // nshards:
+            # pt_max = jax.reshard(pt_max[None], P(None))
             probs, states_u = jax.shard_map(
                 best_n_states,
-                in_specs=(P(axes), P(axes, None), P(None), P(None)),
+                in_specs=(P(axes), P(axes, None), None, P()),
                 out_specs=(P(axes), P(axes, None)),
             )(probs, states_u, return_best, pt_max)
 
         probs = jax.reshard(probs, P(None))
         states_u = jax.reshard(states_u, P(None, None))
 
-    states = best_n_states(probs, states_u, return_best)[1]
+    states = best_n_states(probs, states_u, return_best, pt_max)[1]
     return eigval, jnp.sum(subspace_dim), states
 
 
-@nnx.jit(static_argnames=["generator_fn", "return_states"])
+@nnx.jit(static_argnames=["generator_fn", "return_eigvec"])
 def single_sqd(
     hamiltonian: PauliSumXZ,
     generator_fn: Callable,
@@ -277,14 +281,17 @@ def iterative_sqd(
             jax.debug.print("Iteration {}: energy {}", _iteration, eigval)
 
         # subspace_dim is a 1D array if subspace is sharded and return_best is -1
-        subspace_dim_total = jnp.sum(subspace_dim)
+        subspace_dim_total = jnp.sum(subspace_dim).astype(np.int32)
         _history = (
             _history[0].at[_iteration].set(eigval),
             _history[1].at[_iteration].set(subspace_dim_total),
         )
 
         if _callback is not None:
-            io_callback(_callback, None, _iteration, result, _history, _generators)
+            gen_counts = _generators.rngs.sample.count[...]
+            if not (mesh := get_abstract_mesh()).empty:
+                gen_counts = jax.reshard(gen_counts, P(None))[: len(gen_counts) // mesh.size]
+            io_callback(_callback, None, _iteration, result, _history, gen_counts)
 
         match return_mode:
             case "carryover":
@@ -308,6 +315,7 @@ def iterative_sqd(
             jnp.zeros((carryover_size, pt_core.shape[-1]), dtype=np.uint8),
         )
     init += (generators,)
+
     iteration, history, selected_states, generators = nnx.while_loop(cond_fn, body_fn, init)
 
     if log_level <= logging.INFO:
