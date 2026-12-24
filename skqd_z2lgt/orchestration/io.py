@@ -150,7 +150,7 @@ def load_reco(
         return [read_reco_data(et, itm, st) for st in parameters.circuit.sampled_steps]
 
     def read_et_data(et):
-        return [read_dt_data(et, itm) for itm in idx(len(parameters.circuit.dts))]
+        return [read_dt_data(et, itm) for itm in range(len(parameters.circuit.dts))]
 
     if etype is None:
         return tuple(read_et_data(et) for et in ["exp", "ref"])
