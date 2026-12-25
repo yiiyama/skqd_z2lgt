@@ -86,6 +86,26 @@ def make_sampled_input(
     return np.stack(syndrome_data), np.stack(plaq_data)
 
 
+def make_stacked_generator(generators: list[nnx.Module]) -> nnx.Module:
+    """Stack the generators over axis 0, additionally tiling and sharding them."""
+    stacked_module = jax.tree.map(lambda *xs: jnp.stack(xs), *generators)
+    if (mesh := get_abstract_mesh()).empty:
+        return stacked_module
+
+    # Tile the stacked generators before sharding
+    stacked_module = jax.tree.map(
+        lambda x: jnp.tile(x, (mesh.size,) + (1,) * len(x.shape[1:])), stacked_module
+    )
+    # Split the rngs of each module so that each shard gets a different seed
+    stacked_module.rngs = jax.tree.map(
+        lambda *xs: jnp.stack(xs, axis=1).reshape(-1),
+        *[module.rngs.split(mesh.size) for module in generators],
+    )
+    # Shard all leaves of the pytree across axis 0
+    stacked_module = jax.reshard(stacked_module, P(mesh.axis_names))
+    return stacked_module
+
+
 def make_generator_fn(
     cls: type[nnx.Module],
     shape: tuple[int, int, int],
@@ -312,7 +332,7 @@ def iterative_sqd(
         init = (
             0,
             (jnp.empty(num_iter + 1, dtype=np.float64), jnp.empty(num_iter + 1, dtype=np.int32)),
-            jnp.zeros((carryover_size, pt_core.shape[-1]), dtype=np.uint8),
+            jnp.full((carryover_size, pt_core.shape[-1]), 255, dtype=np.uint8),
         )
     init += (generators,)
 

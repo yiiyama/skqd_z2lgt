@@ -3,6 +3,7 @@
 
 import logging
 import math
+from collections.abc import Callable
 from typing import Optional
 
 import jax
@@ -33,6 +34,7 @@ from skqd_z2lgt.truncation_sqd import (
     make_generator_fn,
     make_pt_core,
     make_sampled_input,
+    make_stacked_generator,
     single_sqd,
 )
 
@@ -79,14 +81,14 @@ def prepare_data(parameters: Parameters) -> tuple[jax.Array, jax.Array]:
     return syndrome_data, plaq_data
 
 
-def prepare_crbm_models(parameters: Parameters) -> ConditionalRBM:
+def prepare_crbm_models(parameters: Parameters, loader: Callable = load_model) -> ConditionalRBM:
     """Return stacked (as pytrees) CRBM models."""
     crbm_models = []
     for idt in range(len(parameters.circuit.dts)):
         for step in parameters.circuit.sampled_steps:
-            crbm_models.append(load_model(parameters, idt, step))
+            crbm_models.append(loader(parameters, idt, step))
 
-    return stack_modules(crbm_models)
+    return make_stacked_generator(crbm_models)
 
 
 def new_local_generator(parameters, idt, step):
@@ -101,40 +103,13 @@ def new_local_generator(parameters, idt, step):
     return model
 
 
-def prepare_local_generators(parameters: Parameters) -> ConditionalRBM:
-    """Return stacked (as pytrees) RandomExcitation generators."""
-    crbm_models = []
-    for idt in range(len(parameters.circuit.dts)):
-        for step in parameters.circuit.sampled_steps:
-            crbm_models.append(new_local_generator(parameters, idt, step))
-
-    return stack_modules(crbm_models)
-
-
 def prepare_random_generator(parameters: Parameters) -> ProductStateSampler:
     """Return stacked (as pytrees) RandomExcitation generators."""
     lattice = make_lattice(parameters)
     num_qubits = lattice.num_active_plaquettes
     rngs = nnx.Rngs(sample=parameters.crbm.seed_sample)
     angle = -2.0 * parameters.lgt.plaquette_energy * parameters.circuit.dts[0]
-    return stack_modules([ProductStateSampler(num_qubits, angle, rngs=rngs)])
-
-
-def stack_modules(modules: list[nnx.Module]):
-    """Stack the nnx Modules over axis 0, or tile and shard the stacked modules."""
-    if (mesh := get_abstract_mesh()).empty:
-        return jax.tree.map(lambda *xs: jnp.stack(xs), *modules)
-
-    # Tile the stacked modules before sharding
-    stacked_module = jax.tree.map(
-        lambda *xs: jnp.tile(jnp.stack(xs), (mesh.size,) + (1,) * len(xs[0].shape)), *modules
-    )
-    # Split the rngs of each module so that each shard gets a different seed
-    stacked_module.rngs = jax.tree.map(
-        lambda *xs: jnp.stack(xs, axis=1).reshape(-1),
-        *[module.rngs.split(mesh.size) for module in modules],
-    )
-    return jax.device_put(stacked_module, P(mesh.axis_names))
+    return make_stacked_generator([ProductStateSampler(num_qubits, angle, rngs=rngs)])
 
 
 def load_snapshot(parameters: Parameters, mode: str, generators: ConditionalRBM):
@@ -184,7 +159,7 @@ def diagonalize_in_mode(
         generator_args = prepare_data(parameters)
     elif mode == "lo":
         info(logger, "Using the mean of reference circuit data as single-plaquette probability")
-        generators = prepare_local_generators(parameters)
+        generators = prepare_crbm_models(parameters, loader=new_local_generator)
         generator_args = prepare_data(parameters)
     elif mode == "cl":
         info(logger, "Sampling from product states")
@@ -209,7 +184,7 @@ def diagonalize_in_mode(
 
         if (r := pt_core.shape[0] % mesh.size) != 0:
             pt_core = np.pad(pt_core, [(mesh.size - r, 0), (0, 0)], constant_values=255)
-        pt_core = jax.device_put(pt_core, P(axes, None))
+        pt_core = jax.make_array_from_process_local_data(P(axes, None), pt_core, pt_core.shape)
 
         in_specs = (P(axes),)  # generators are sharded along the first axis
         if type(generators) is ConditionalRBM:
