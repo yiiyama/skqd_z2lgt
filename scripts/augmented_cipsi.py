@@ -62,7 +62,7 @@ def main(parameters, cipsi_path, tag='', logger=None):
 
         if (r := pt_core.shape[0] % mesh.size) != 0:
             pt_core = np.pad(pt_core, [(mesh.size - r, 0), (0, 0)], constant_values=255)
-        pt_core = jax.device_put(pt_core, pspec)
+        pt_core = jax.make_array_from_process_local_data(pspec, pt_core, global_shape=pt_core.shape)
 
     loginfo("Composing the subspace and diagonalizing")
     subspace = compose_subspace(cipsi_dims, pt_core)
