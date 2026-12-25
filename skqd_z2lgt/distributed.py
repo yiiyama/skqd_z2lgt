@@ -127,9 +127,17 @@ def qubit_sharding(mpi: bool | str = False, gpus: str | list = None, set_mesh: b
     return NamedSharding(mesh, PartitionSpec(axis_names))
 
 
-def save_multiprocess_array(
-    out_path: str, dataset_name: str, array: jax.Array, outer_index: tuple[int, ...] = ()
+def save_distributed_array(
+    out_path: str,
+    dataset_name: str,
+    array: jax.Array,
+    lengths: jax.Array | None = None,
+    outer_index: tuple[int, ...] = (),
 ):
+    """Save a multi-device array to HDF5 directly from each process.
+
+    When lengths is provided, the array is assumed to be sharded across axis 0.
+    """
     from mpi4py import MPI
 
     comm = MPI.COMM_WORLD
@@ -137,13 +145,31 @@ def save_multiprocess_array(
     if (proc_id := jax.process_index()) != 0:
         comm.recv(source=proc_id - 1, tag=11)
 
+    if lengths is None:
+        len_total = array.shape[0]
+    else:
+        endpoints = np.pad(np.cumsum(lengths), (1, 0))
+        len_total = endpoints[-1]
+        shard_idx_start = jax.device_count() // jax.process_count() * proc_id
+
     with h5py.File(out_path, "a", libver="latest") as out:
         if proc_id == 0 and dataset_name not in out:
-            out.create_dataset(dataset_name, shape=array.shape, dtype=array.dtype)
-        for shard in array.addressable_shards:
-            out[dataset_name][outer_index + shard.index] = shard.data
+            out.create_dataset(
+                dataset_name, shape=(len_total,) + array.shape[1:], dtype=array.dtype
+            )
+        for ishard, shard in enumerate(array.addressable_shards):
+            if lengths is None:
+                index = outer_index + shard.index
+                data = shard.data
+            else:
+                shard_idx = shard_idx_start + ishard
+                index = outer_index + (slice(endpoints[shard_idx], endpoints[shard_idx + 1]),)
+                data = shard.data[: lengths[shard_idx]]
+
+            out[dataset_name][index] = data
 
     if proc_id < jax.process_count() - 1:
         comm.send(1, dest=proc_id + 1, tag=11)
-    # Block until the last process broadcasts
-    comm.bcast(1, root=jax.process_count() - 1)
+    if jax.process_count() > 1:
+        # Block until the last process broadcasts
+        comm.bcast(1, root=jax.process_count() - 1)

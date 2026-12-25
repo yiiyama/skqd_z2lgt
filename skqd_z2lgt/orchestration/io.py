@@ -12,7 +12,7 @@ from numpy.typing import NDArray
 from qiskit.primitives import BitArray
 from scipy.sparse import csr_array
 
-from skqd_z2lgt.distributed import save_multiprocess_array
+from skqd_z2lgt.distributed import save_distributed_array
 from skqd_z2lgt.orchestration.common import make_lattice
 from skqd_z2lgt.orchestration.parameters import Parameters
 from skqd_z2lgt.utils import read_bits, save_bits
@@ -240,6 +240,7 @@ def save_skqd_eigvec(
     parameters: Parameters,
     mode: str,
     energy: np.ndarray,
+    subspace_dim: jax.Array,
     states_p: jax.Array,
     num_bits: int,
     eigvec: jax.Array,
@@ -247,23 +248,27 @@ def save_skqd_eigvec(
     logger: logging.Logger | None = None,
 ):
     logger = logger or logging.getLogger(__name__)
+    dim_total = np.sum(subspace_dim)
     path = Path(parameters.pkgpath) / f"skqd_eigvec_{mode}.h5"
     if jax.process_index() == 0:
         with h5py.File(path, "w", libver="latest") as out:
             out.create_dataset("energy", data=energy)
-            dataset = out.create_dataset("states_p", shape=states_p.shape, dtype=states_p.dtype)
+            dataset = out.create_dataset(
+                "states_p", shape=(dim_total, states_p.shape[1]), dtype=states_p.dtype
+            )
             dataset.attrs["num_bits"] = num_bits
 
-    if jax.process_count() > 1:
+    # subspace_dim is a vector if states_p and eigvec are sharded
+    if subspace_dim.ndim == 1:
         logger.info(
             "Process %d/%d saving states and eigvec", jax.process_index(), jax.process_count()
         )
-        save_multiprocess_array(path, "states_p", states_p)
-        save_multiprocess_array(path, "eigvec", eigvec)
+        save_distributed_array(path, "states_p", states_p, lengths=subspace_dim)
+        save_distributed_array(path, "eigvec", eigvec, lengths=subspace_dim)
     else:
         with h5py.File(path, "a", libver="latest") as out:
-            out["states_p"][:] = states_p
-            out.create_dataset("eigvec", data=eigvec)
+            out["states_p"][:dim_total] = states_p[:dim_total]
+            out.create_dataset("eigvec", data=eigvec[:dim_total])
 
     # if ham_proj is not None:
     #     group = out.create_group('ham_proj')

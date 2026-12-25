@@ -7,7 +7,7 @@ import jax.numpy as jnp
 from rqutils.ground_locg import ground_locg
 from skqd_z2lgt.ising_hamiltonian import make_apply_h_from_coeffs
 from skqd_z2lgt.square_ising import make_primal_graph, get_hamiltonian_coeffs
-from skqd_z2lgt.distributed import qubit_sharding, save_multiprocess_array
+from skqd_z2lgt.distributed import qubit_sharding, save_distributed_array
 from skqd_z2lgt.distributions import histogram, gaussian_kde
 
 
@@ -142,7 +142,7 @@ if __name__ == "__main__":
 
         if options.save_eigvec:
             if options.mpi:
-                save_multiprocess_array(options.out, "eigvecs", eigvec, outer_index=(imu,))
+                save_distributed_array(options.out, "eigvecs", eigvec, outer_index=(imu,))
             else:
                 with h5py.File(options.out, "a") as out:
                     out["eigvecs"][imu] = eigvec

@@ -13,7 +13,6 @@ from flax import nnx
 from jax.sharding import PartitionSpec as P
 from jax.sharding import get_abstract_mesh
 from rqutils.paulis.symplectic import PauliSumXZ
-from rqutils.sqd import format_eigvec
 
 from skqd_z2lgt.orchestration.common import make_dual_lattice, make_lattice
 from skqd_z2lgt.orchestration.io import (
@@ -219,10 +218,9 @@ def diagonalize_in_mode(
         eigval, subspace_dim = result[:2]
         if save_eigvec:
             eigvec, states_u = result[2:]
-            eigvec, basis_states = format_eigvec(
-                eigvec, states_u, hamiltonian.num_qubits, subspace_dim
+            save_skqd_eigvec(
+                parameters, mode, eigval, subspace_dim, states_u, hamiltonian.num_qubits, eigvec
             )
-            save_skqd_eigvec(parameters, mode, eigval, basis_states, hamiltonian.num_qubits, eigvec)
         else:
             save_skqd_result(parameters, mode, eigval[None], subspace_dim[None])
 
@@ -271,9 +269,14 @@ def diagonalize_in_mode(
 
     if save_eigvec:
         history, (subspace_dim, eigvec, states_u) = result
-        eigvec, basis_states = format_eigvec(eigvec, states_u, hamiltonian.num_qubits, subspace_dim)
         save_skqd_eigvec(
-            parameters, mode, history[0][niter - 1], basis_states, hamiltonian.num_qubits, eigvec
+            parameters,
+            mode,
+            history[0][niter - 1],
+            subspace_dim,
+            states_u,
+            hamiltonian.num_qubits,
+            eigvec,
         )
     else:
         history = result

@@ -205,6 +205,11 @@ def diagonalize_in_subspace(
     options = SQDOptions(shard_bundle=0)
     eigval, eigvec, states_u = run_sqd(hamiltonian, subspace, options=options)
     eigvec, states_u, subspace_dim = pack_eigvec(eigvec, states_u)
+    # subspace_dim is a scalar if eigvec is not sharded, and a sharded array (one element per shard)
+    # if eigvec is sharded.
+    if subspace_dim.ndim == 0:
+        subspace_dim = jax.reshard(subspace_dim, P(None))
+
     if return_best == 0:
         return eigval, jnp.sum(subspace_dim)
     if return_best == -1:
