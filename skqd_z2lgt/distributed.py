@@ -40,13 +40,13 @@ def distributed_initialize(mpi: bool | str = False, gpus: str | list[int] | None
             else:
                 # We assume one process per GPU is created
                 local_device_ids = [local_rank]
-            LOG.info("Process %d uses GPU %d", jax.process_index(), local_device_ids[0])
             jax.distributed.initialize(
                 "localhost:10000",
                 comm.Get_size(),
                 comm.Get_rank(),
                 local_device_ids=local_device_ids,
             )
+            LOG.info("Process %d uses GPU %d", jax.process_index(), local_device_ids[0])
         else:
             jax.distributed.initialize(
                 cluster_detection_method="mpi4py", local_device_ids=parse_gpus(gpus, astype=list)
